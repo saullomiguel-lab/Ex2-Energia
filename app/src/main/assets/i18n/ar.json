@@ -830,5 +830,6 @@
   "Plugue retirado": "تم فصل القابس",
   "Encerrada no carregador": "توقف من الشاحن",
   "@nowUses": "\"الآن\" يستخدم {1} kWh/100 km. المدينة {2}، 100 km/h {3}، 120 km/h {4}.",
-  " reais": " حقيقي"
+  " reais": " حقيقي",
+  "Conectado · Toque para abrir": "متصل · انقر للفتح"
 }

@@ -830,5 +830,6 @@
   "Plugue retirado": "Plug removed",
   "Encerrada no carregador": "Stopped at charger",
   "@nowUses": "\"Now\" uses {1} kWh/100 km. City {2}, 100 km/h {3}, 120 km/h {4}.",
-  " reais": " real"
+  " reais": " real",
+  "Conectado · Toque para abrir": "Connected · Tap to open"
 }

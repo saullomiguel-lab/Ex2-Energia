@@ -11,7 +11,7 @@ param([string]$Serial = "")
 
 $adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { $adb = "adb" }
-$apk = Join-Path $PSScriptRoot "releases\Ex2-Energia-v1.0.0-car.apk"
+$apk = Join-Path $PSScriptRoot "releases\Ex2-Energia-v1.0.1-car.apk"
 if (-not (Test-Path $apk)) { Write-Error "APK not found: $apk"; exit 1 }
 
 $dev = @()

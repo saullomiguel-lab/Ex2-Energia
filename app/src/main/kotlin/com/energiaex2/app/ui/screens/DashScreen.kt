@@ -2327,24 +2327,56 @@ private fun MediaAppsContent(compact: Boolean) {
             Modifier.fillMaxWidth().height(if (compact) 76.dp else 78.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            AppConnectTile(
-                label = if (compact) "CarPlay" else "Apple CarPlay",
-                iconRes = R.drawable.ic_geely_carplay,
-                iconSize = if (compact) 28.dp else 30.dp,
-                vertical = compact,
-                connected = media.carPlayActive,
-                onClick = { DashSystemController.launchCarPlay(ctx) },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-            AppConnectTile(
-                label = "Android Auto",
-                iconRes = R.drawable.ic_geely_android_auto,
-                iconSize = if (compact) 26.dp else 28.dp,
-                vertical = compact,
-                connected = media.androidAutoActive,
-                onClick = { DashSystemController.launchAndroidAuto(ctx) },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
+            val onlyCarPlay = media.carPlayActive && !media.androidAutoActive
+            val onlyAndroidAuto = media.androidAutoActive && !media.carPlayActive
+            when {
+                onlyCarPlay -> {
+                    AppConnectTile(
+                        label = "Apple CarPlay",
+                        subtitle = "Conectado · Toque para abrir",
+                        iconRes = R.drawable.ic_geely_carplay,
+                        iconSize = 30.dp,
+                        vertical = false,
+                        connected = true,
+                        expanded = true,
+                        onClick = { DashSystemController.launchCarPlay(ctx) },
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                    )
+                }
+                onlyAndroidAuto -> {
+                    AppConnectTile(
+                        label = "Android Auto",
+                        subtitle = "Conectado · Toque para abrir",
+                        iconRes = R.drawable.ic_geely_android_auto,
+                        iconSize = 28.dp,
+                        vertical = false,
+                        connected = true,
+                        expanded = true,
+                        onClick = { DashSystemController.launchAndroidAuto(ctx) },
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                    )
+                }
+                else -> {
+                    AppConnectTile(
+                        label = if (compact) "CarPlay" else "Apple CarPlay",
+                        iconRes = R.drawable.ic_geely_carplay,
+                        iconSize = if (compact) 28.dp else 30.dp,
+                        vertical = compact,
+                        connected = media.carPlayActive,
+                        onClick = { DashSystemController.launchCarPlay(ctx) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    AppConnectTile(
+                        label = "Android Auto",
+                        iconRes = R.drawable.ic_geely_android_auto,
+                        iconSize = if (compact) 26.dp else 28.dp,
+                        vertical = compact,
+                        connected = media.androidAutoActive,
+                        onClick = { DashSystemController.launchAndroidAuto(ctx) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
         }
     }
 }
@@ -2372,37 +2404,78 @@ private fun AppConnectTile(
     connected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    expanded: Boolean = false,
 ) {
-    val bg = if (connected) T.c.batt.copy(alpha = 0.18f) else T.c.card2
+    val bg = if (connected) T.c.batt.copy(alpha = if (T.c.dark) 0.22f else 0.16f) else T.c.card2
+    val borderMod = if (connected) {
+        Modifier.border(1.2.dp, T.c.batt.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+    } else {
+        Modifier
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
+            .then(borderMod)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = if (expanded) 16.dp else 10.dp),
     ) {
-        if (connected) {
+        if (connected && !expanded) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp).size(8.dp).clip(CircleShape).background(T.c.batt))
         }
-        if (vertical) {
-            Column(
-                Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                GeelyIcon(iconRes, if (connected) T.c.batt else T.c.ink, iconSize)
-                Spacer(Modifier.height(5.dp))
-                Txt(label, 13.5.sp, FontWeight.Bold, T.c.ink, maxLines = 1)
+        when {
+            expanded -> {
+                Row(
+                    Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(T.c.batt.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GeelyIcon(iconRes, T.c.batt, iconSize)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Txt(label, 16.sp, FontWeight.Bold, T.c.ink, maxLines = 1, family = GeelyFont)
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(T.c.batt))
+                        }
+                        if (subtitle != null) {
+                            Txt(subtitle, 12.sp, FontWeight.SemiBold, T.c.batt, maxLines = 1)
+                        }
+                    }
+                    Txt("›", 24.sp, FontWeight.Bold, T.c.batt)
+                }
             }
-        } else {
-            Row(
-                Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                GeelyIcon(iconRes, if (connected) T.c.batt else T.c.ink, iconSize)
-                Spacer(Modifier.width(10.dp))
-                Txt(label, 15.sp, FontWeight.Bold, T.c.ink, maxLines = 1)
+            vertical -> {
+                Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    GeelyIcon(iconRes, if (connected) T.c.batt else T.c.ink, iconSize)
+                    Spacer(Modifier.height(5.dp))
+                    Txt(label, 13.5.sp, FontWeight.Bold, T.c.ink, maxLines = 1)
+                }
+            }
+            else -> {
+                Row(
+                    Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    GeelyIcon(iconRes, if (connected) T.c.batt else T.c.ink, iconSize)
+                    Spacer(Modifier.width(10.dp))
+                    Txt(label, 15.sp, FontWeight.Bold, T.c.ink, maxLines = 1)
+                }
             }
         }
     }

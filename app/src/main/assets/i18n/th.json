@@ -830,5 +830,6 @@
   "Plugue retirado": "ถอดปลั๊กแล้ว",
   "Encerrada no carregador": "หยุดที่เครื่องชาร์จ",
   "@nowUses": "\"ตอนนี้\" ใช้ {1} kWh/100 km. เมือง {2}, 100 km/h {3}, 120 km/h {4}.",
-  " reais": " จริง"
+  " reais": " จริง",
+  "Conectado · Toque para abrir": "เชื่อมต่อแล้ว · แตะเพื่อเปิด"
 }

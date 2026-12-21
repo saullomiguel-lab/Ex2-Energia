@@ -830,5 +830,6 @@
   "Plugue retirado": "已拔枪",
   "Encerrada no carregador": "充电桩停止",
   "@nowUses": "“当前”使用 {1} kWh/100 km。市区 {2}，100 km/h {3}，120 km/h {4}。",
-  " reais": " 实际"
+  " reais": " 实际",
+  "Conectado · Toque para abrir": "已连接 · 点击打开"
 }

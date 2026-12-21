@@ -1,10 +1,12 @@
 package com.energiaex2.app.car
 
 import android.car.Car
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -12,6 +14,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.IBinder
+import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -53,7 +56,19 @@ object DashSystemController {
     private const val TAG = "DashSysCtrl"
     private const val HOME_ALIAS = "com.energiaex2.app.Home"
     private const val PKG_CARPLAY = "com.njda.carplay"
-    private const val PKG_ANDROID_AUTO = "com.njda.adapter"
+    private const val PKG_ANDROID_AUTO = "com.njda.aauto"
+    private const val PKG_PROJECTION_ADAPTER = "com.njda.adapter"
+    private const val ACT_CARPLAY_MAIN = "com.njda.adapter.view.CarplayMainActivity"
+    private const val ACT_AUTO_MAIN = "com.njda.adapter.view.AutoMainActivity"
+    private const val ACTION_CP_FOREGROUND = "com.bd.systemui.cp.foreground"
+    private const val ACTION_AA_FOREGROUND = "com.bd.systemui.aa.foreground"
+    private const val ACTION_CP_BROADCAST = "com.njda.carplay.broadcast"
+    private const val ACTION_AA_BROADCAST = "com.njda.aauto.broadcast"
+    private const val ACTION_BT_CONNECT_SETTINGS = "com.flyme.auto.intent.action.ACTION_BLUETOOTH_SETTINGS"
+    private const val IFACE_CP_CONN = "com.njda.adapter.carplay.connection.IConnectionManager"
+    private const val IFACE_AA_CONN = "com.njda.adapter.androidauto.connection.IConnectionManager"
+    private const val TX_IS_CONNECTED = 3
+    private const val TX_REQUEST_FOREGROUND = 4
     private const val PKG_FM_RADIO = "com.flyme.auto.localmusic.radio"
     private const val PKG_GEELY_ENERGY = "com.flyme.auto.energy"
     private const val PKG_CLIMATE_APP = "com.flyme.auto.hvac"
@@ -83,6 +98,36 @@ object DashSystemController {
     private var mediaGroupId: Int = 0
     private var maxGroupVol: Int = 30
     @Volatile private var lastVolWriteMs: Long = 0L
+    @Volatile private var cpConnBinder: IBinder? = null
+    @Volatile private var aaConnBinder: IBinder? = null
+    private var projectionBound = false
+
+    private val cpServiceConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            cpConnBinder = service
+            appCtx?.let { ctx -> scope.launch { runCatching { pollMedia(ctx) } } }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            cpConnBinder = null
+        }
+    }
+
+    private val aaServiceConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            aaConnBinder = service
+            appCtx?.let { ctx -> scope.launch { runCatching { pollMedia(ctx) } } }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            aaConnBinder = null
+        }
+    }
+
+    private val projectionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val ctx = appCtx ?: context?.applicationContext ?: return
+            scope.launch { runCatching { pollMedia(ctx) } }
+        }
+    }
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
@@ -97,13 +142,82 @@ object DashSystemController {
         _homeEnabled.value = isHomeAliasEnabled(app)
         if (job != null) return
         if (BuildConfig.DEMO) return
+        bindProjectionServices(app)
         job = scope.launch {
             initCarAudio(app)
             while (isActive) {
+                if (cpConnBinder?.isBinderAlive != true || aaConnBinder?.isBinderAlive != true) {
+                    bindProjectionServices(app)
+                }
                 runCatching { pollVolume(app) }
                 runCatching { pollMedia(app) }
                 delay(1_200L)
             }
+        }
+    }
+
+    private fun bindProjectionServices(ctx: Context) {
+        if (!projectionBound) {
+            projectionBound = true
+            runCatching {
+                val filter = IntentFilter().apply {
+                    addAction(ACTION_CP_BROADCAST)
+                    addAction(ACTION_AA_BROADCAST)
+                }
+                ctx.registerReceiver(projectionReceiver, filter)
+            }
+        }
+        if (cpConnBinder?.isBinderAlive != true) {
+            runCatching {
+                val i = Intent("carplay.connection.service")
+                    .setPackage(PKG_PROJECTION_ADAPTER)
+                    .putExtra("pkgName", ctx.packageName)
+                ctx.bindService(i, cpServiceConn, Context.BIND_AUTO_CREATE)
+            }
+        }
+        if (aaConnBinder?.isBinderAlive != true) {
+            runCatching {
+                val i = Intent("androidauto.connection.service")
+                    .setPackage(PKG_PROJECTION_ADAPTER)
+                    .putExtra("pkgName", ctx.packageName)
+                ctx.bindService(i, aaServiceConn, Context.BIND_AUTO_CREATE)
+            }
+        }
+    }
+
+    private fun queryProjectionConnected(binder: IBinder?, iface: String): Boolean? {
+        if (binder == null || !binder.isBinderAlive) return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(iface)
+            binder.transact(TX_IS_CONNECTED, data, reply, 0)
+            reply.readException()
+            reply.readInt() != 0
+        } catch (_: Throwable) {
+            null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    private fun requestProjectionForeground(binder: IBinder?, iface: String): Boolean {
+        if (binder == null || !binder.isBinderAlive) return false
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(iface)
+            data.writeString("")
+            data.writeInt(0)
+            binder.transact(TX_REQUEST_FOREGROUND, data, reply, 0)
+            reply.readException()
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            data.recycle()
+            reply.recycle()
         }
     }
 
@@ -214,9 +328,16 @@ object DashSystemController {
             }
         }
 
-        // Detecta sessão ativa do CarPlay / Android Auto via ServiceManager da central quando disponível.
-        if (!cpActive) cpActive = hasSystemService("carplay.session.service")
-        if (!aaActive) aaActive = hasSystemService("androidauto.connection.service")
+        // Consulta o estado real de conexão direto nos serviços AIDL do adaptador CarPlay / Android Auto.
+        val cpBinderState = queryProjectionConnected(cpConnBinder, IFACE_CP_CONN)
+        val aaBinderState = queryProjectionConnected(aaConnBinder, IFACE_AA_CONN)
+        if (cpBinderState != null) cpActive = cpBinderState
+        if (aaBinderState != null) aaActive = aaBinderState
+        // Evita ambos acesos ao mesmo tempo caso o MediaSession anterior ainda esteja em cache.
+        if (cpActive && aaActive) {
+            if (cpBinderState == true && aaBinderState != true) aaActive = false
+            else if (aaBinderState == true && cpBinderState != true) cpActive = false
+        }
 
         _media.value = MediaNowState(
             title = title,
@@ -226,12 +347,6 @@ object DashSystemController {
             androidAutoActive = aaActive,
         )
     }
-
-    private fun hasSystemService(name: String): Boolean = runCatching {
-        val sm = Class.forName("android.os.ServiceManager")
-        val binder = sm.getMethod("checkService", String::class.java).invoke(null, name) as? IBinder
-        binder != null && binder.isBinderAlive
-    }.getOrDefault(false)
 
     fun mediaPrev() = dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     fun mediaNext() = dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -275,8 +390,48 @@ object DashSystemController {
 
     // ---------- Apps externos da central ----------
 
-    fun launchCarPlay(ctx: Context): Boolean = launchPkg(ctx, PKG_CARPLAY, "com.apple.carplay")
-    fun launchAndroidAuto(ctx: Context): Boolean = launchPkg(ctx, PKG_ANDROID_AUTO, "com.google.android.projection.gearhead")
+    fun launchCarPlay(ctx: Context): Boolean {
+        val connected = queryProjectionConnected(cpConnBinder, IFACE_CP_CONN) ?: _media.value.carPlayActive
+        if (connected) {
+            runCatching { ctx.sendBroadcast(Intent(ACTION_CP_FOREGROUND)) }
+            scope.launch { requestProjectionForeground(cpConnBinder, IFACE_CP_CONN) }
+            val started = runCatching {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_MAIN)
+                        .setClassName(PKG_PROJECTION_ADAPTER, ACT_CARPLAY_MAIN)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                )
+                true
+            }.getOrDefault(false)
+            if (started) return true
+        }
+        return openConnectivitySettings(ctx) || launchPkg(ctx, PKG_CARPLAY, "com.apple.carplay")
+    }
+
+    fun launchAndroidAuto(ctx: Context): Boolean {
+        val connected = queryProjectionConnected(aaConnBinder, IFACE_AA_CONN) ?: _media.value.androidAutoActive
+        if (connected) {
+            runCatching { ctx.sendBroadcast(Intent(ACTION_AA_FOREGROUND)) }
+            scope.launch { requestProjectionForeground(aaConnBinder, IFACE_AA_CONN) }
+            val started = runCatching {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_MAIN)
+                        .setClassName(PKG_PROJECTION_ADAPTER, ACT_AUTO_MAIN)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                )
+                true
+            }.getOrDefault(false)
+            if (started) return true
+        }
+        return openConnectivitySettings(ctx) || launchPkg(ctx, PKG_ANDROID_AUTO, "com.google.android.projection.gearhead")
+    }
+
+    private fun openConnectivitySettings(ctx: Context): Boolean = runCatching {
+        val intent = Intent(ACTION_BT_CONNECT_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        ctx.startActivity(intent)
+        true
+    }.getOrDefault(false)
     fun launchFmRadio(ctx: Context): Boolean = launchPkg(ctx, PKG_FM_RADIO, "com.flyme.auto.radio", "com.ecarx.radio")
     fun launchGeelyEnergy(ctx: Context): Boolean = launchPkg(ctx, PKG_GEELY_ENERGY, "com.geely.energy")
 

@@ -9,7 +9,7 @@
 
 ## Download Latest APK
 
-- **Car APK (`carRelease`, signed with AOSP `test-keys`):** [`releases/Ex2-Energia-v1.0.0-car.apk`](releases/Ex2-Energia-v1.0.0-car.apk) *(v1.0.0 — Android 9 / API 28, single `classes.dex`, 5.7 MB)*
+- **Car APK (`carRelease`, signed with AOSP `test-keys`):** [`releases/Ex2-Energia-v1.0.1-car.apk`](releases/Ex2-Energia-v1.0.1-car.apk) *(v1.0.1 — Android 9 / API 28, single `classes.dex`, 5.7 MB)*
 
 ---
 
@@ -258,8 +258,8 @@ Used by [`DashSystemController.kt`](app/src/main/kotlin/com/energiaex2/app/car/D
 
 | Feature | Package / Component / Hardware Path | Notes |
 | :--- | :--- | :--- |
-| **Apple CarPlay** | `com.njda.carplay` | Launched via package launcher intent |
-| **Android Auto** | `com.njda.adapter` | Launched via package launcher intent |
+| **Apple CarPlay** | `com.njda.adapter/.view.CarplayMainActivity` + broadcast `com.bd.systemui.cp.foreground` | Bound to `carplay.connection.service` (`com.njda.adapter.carplay.connection.IConnectionManager`, tx `3` = `isCarplayConnected()`, tx `4` = `requestCpForeground()`). Listens to `com.njda.carplay.broadcast`. Falls back to `ACTION_BLUETOOTH_SETTINGS` when disconnected |
+| **Android Auto** | `com.njda.adapter/.view.AutoMainActivity` + broadcast `com.bd.systemui.aa.foreground` | Bound to `androidauto.connection.service` (`com.njda.adapter.androidauto.connection.IConnectionManager`, tx `3` = `isAndroidAutoConnected()`, tx `4` = `requestAAForeground()`). Listens to `com.njda.aauto.broadcast`. Falls back to `ACTION_BLUETOOTH_SETTINGS` when disconnected |
 | **FM Radio** | `com.flyme.auto.localmusic.radio` | Native Flyme Auto radio app |
 | **Geely Energy App** | `com.flyme.auto.energy` | Native vehicle energy/charging app |
 | **Geely Climate App** | `com.flyme.auto.hvac/.home.HvacHomeActivity` | Native HVAC full-screen app |

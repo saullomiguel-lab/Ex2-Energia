@@ -20,8 +20,8 @@ android {
         // Central IHU629G: Android 9 (API 28)
         minSdk = 28
         targetSdk = 28
-        versionCode = 15
-        versionName = "1.0.0"
+        versionCode = 16
+        versionName = "1.0.1"
     }
 
     signingConfigs {

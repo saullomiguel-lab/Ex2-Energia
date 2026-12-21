@@ -830,5 +830,6 @@
   "Plugue retirado": "Prise débranchée",
   "Encerrada no carregador": "Arrêtée sur la borne",
   "@nowUses": "\"Actuel\" utilise {1} kWh/100 km. Ville {2}, 100 km/h {3}, 120 km/h {4}.",
-  " reais": " réels"
+  " reais": " réels",
+  "Conectado · Toque para abrir": "Connecté · Appuyez pour ouvrir"
 }

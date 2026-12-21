@@ -830,5 +830,6 @@
   "Plugue retirado": "Enchufe desconectado",
   "Encerrada no carregador": "Detenida en el cargador",
   "@nowUses": "\"Ahora\" usa {1} kWh/100 km. Ciudad {2}, 100 km/h {3}, 120 km/h {4}.",
-  " reais": " reales"
+  " reais": " reales",
+  "Conectado · Toque para abrir": "Conectado · Toca para abrir"
 }
