@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fundo do ícone adaptativo: quadrado inteiro em degradê, com brilho atrás do raio. O launcher aplica a forma. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <path android:pathData="M0,0 H512 V512 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="256" android:startY="0"
+                android:endX="256" android:endY="512">
+                <item android:color="#FF14502F" android:offset="0" />
+                <item android:color="#FF06190F" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M446,256 A190,190 0 1 0 66,256 A190,190 0 1 0 446,256 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="256" android:centerY="256"
+                android:gradientRadius="190">
+                <item android:color="#3844E27A" android:offset="0" />
+                <item android:color="#0044E27A" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

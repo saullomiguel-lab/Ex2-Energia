@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Variante do carro: roda como app de sistema (baseado no projeto do Timóteo,
+     https://github.com/Timoteohss/geelybattery_releases), liberando as propriedades
+     signature|privileged do VHAL. Exige a chave de plataforma AOSP. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sharedUserId="android.uid.system" />

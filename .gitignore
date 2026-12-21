@@ -1,0 +1,10 @@
+build/
+app/build/
+.gradle/
+.kotlin/
+.gtmp/
+.idea/
+local.properties
+*.log
+.DS_Store
+dist/
