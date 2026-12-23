@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,7 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.energiaex2.app.BuildConfig
@@ -49,6 +56,9 @@ import com.energiaex2.app.data.UpdateUiState
 import com.energiaex2.app.ui.Act
 import com.energiaex2.app.ui.AppDialog
 import com.energiaex2.app.ui.AppState
+import com.energiaex2.app.ui.BaseText
+import com.energiaex2.app.ui.Inter
+import com.energiaex2.app.ui.LocalAppLang
 import com.energiaex2.app.ui.Meter
 import com.energiaex2.app.ui.Tog
 import com.energiaex2.app.ui.Card
@@ -730,14 +740,12 @@ fun UpdatesScreen(state: AppState) {
                     Muted(String.format("%.1f MB", mb), 12.5.sp)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Txt(
-                rel.notes.ifBlank { "Melhorias gerais de desempenho e estabilidade." },
-                13.5.sp,
-                color = T.c.ink,
-                lineHeight = 19.sp,
-            )
             Spacer(Modifier.height(10.dp))
+            FormattedChangelog(
+                rawNotes = rel.notes,
+                compact = false,
+            )
+            Spacer(Modifier.height(12.dp))
             Muted("github.com/saullomiguel-lab/Ex2-Energia", 12.sp)
         }
     }
@@ -753,7 +761,7 @@ fun UpdateNoticeDialog(
     AppDialog(onDismissRequest = { if (!upd.downloading && !upd.installing) AppUpdater.dismissPopup(ctx) }) {
         Column(
             Modifier
-                .width(480.dp)
+                .width(500.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(T.c.card)
                 .padding(20.dp),
@@ -771,13 +779,16 @@ fun UpdateNoticeDialog(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(120.dp)
+                        .height(168.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(T.c.card2)
                         .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
-                    Txt(release.notes, 13.sp, color = T.c.ink, lineHeight = 18.sp)
+                    FormattedChangelog(
+                        rawNotes = release.notes,
+                        compact = true,
+                    )
                 }
             }
             if (upd.downloading || upd.installing) {
@@ -812,6 +823,201 @@ fun UpdateNoticeDialog(
                     modifier = Modifier.weight(1f),
                     onClick = { AppUpdater.downloadAndInstall(ctx, release) },
                 )
+            }
+        }
+    }
+}
+
+// ============================================================================
+// RENDERIZADOR BILÍNGUE DE CHANGELOG (PT para multimídias em PT · EN para demais)
+// ============================================================================
+
+private sealed interface ChangelogBlock {
+    data class Heading(val text: String) : ChangelogBlock
+    data class Bullet(val text: String, val indent: Boolean = false) : ChangelogBlock
+    data class Paragraph(val text: String) : ChangelogBlock
+}
+
+private fun extractLocalizedChangelog(raw: String, lang: String): String {
+    val cleanRaw = raw.replace("\r\n", "\n").trim()
+    if (cleanRaw.isEmpty()) return ""
+    val wantPt = lang.equals("pt", ignoreCase = true)
+    fun blockFor(code: String): String? {
+        val rx = Regex("<!--\\s*lang:$code\\s*-->([\\s\\S]*?)<!--\\s*/lang:$code\\s*-->", RegexOption.IGNORE_CASE)
+        return rx.find(cleanRaw)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    if (wantPt) {
+        blockFor("pt")?.let { return it }
+        blockFor("en")?.let { return it }
+    } else {
+        blockFor("en")?.let { return it }
+        blockFor("pt")?.let { return it }
+    }
+    return cleanRaw
+}
+
+private fun parseChangelogBlocks(src: String): List<ChangelogBlock> {
+    if (src.isBlank()) return emptyList()
+    // Remove blocos de código (```...```) e comentários HTML
+    val noCode = src
+        .replace(Regex("```[\\s\\S]*?```"), "")
+        .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+
+    val out = mutableListOf<ChangelogBlock>()
+    for (rawLine in noCode.lines()) {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty() || trimmed == "---" || trimmed == "***") continue
+
+        when {
+            trimmed.startsWith("#") -> {
+                val h = trimmed.trimStart('#').trim()
+                // Ignora títulos redundantes que apenas repetem "Energia EX2 v1.x" ou seção técnica de instalação
+                val low = h.lowercase()
+                if (low.startsWith("energia ex2") || low == "installation" || low == "instalação") continue
+                if (h.isNotEmpty()) out += ChangelogBlock.Heading(cleanInlineMd(h))
+            }
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") -> {
+                val leadingSpaces = rawLine.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                val body = trimmed.drop(2).trim()
+                if (body.isNotEmpty()) out += ChangelogBlock.Bullet(body, indent = leadingSpaces >= 2)
+            }
+            else -> {
+                out += ChangelogBlock.Paragraph(trimmed)
+            }
+        }
+    }
+    return out
+}
+
+private fun cleanInlineMd(s: String): String = s
+    .replace("**", "")
+    .replace("__", "")
+    .replace("`", "")
+    .trim()
+
+private fun buildFormattedLine(
+    raw: String,
+    inkColor: androidx.compose.ui.graphics.Color,
+    bodyColor: androidx.compose.ui.graphics.Color,
+): AnnotatedString = buildAnnotatedString {
+    val cleaned = raw.replace("`", "")
+    var i = 0
+    while (i < cleaned.length) {
+        val startBold = cleaned.indexOf("**", i)
+        if (startBold < 0) {
+            withStyle(SpanStyle(color = bodyColor, fontWeight = FontWeight.Normal)) {
+                append(cleaned.substring(i).replace("*", ""))
+            }
+            break
+        }
+        if (startBold > i) {
+            withStyle(SpanStyle(color = bodyColor, fontWeight = FontWeight.Normal)) {
+                append(cleaned.substring(i, startBold).replace("*", ""))
+            }
+        }
+        val endBold = cleaned.indexOf("**", startBold + 2)
+        if (endBold < 0) {
+            withStyle(SpanStyle(color = bodyColor, fontWeight = FontWeight.Normal)) {
+                append(cleaned.substring(startBold + 2).replace("*", ""))
+            }
+            break
+        }
+        withStyle(SpanStyle(color = inkColor, fontWeight = FontWeight.Bold)) {
+            append(cleaned.substring(startBold + 2, endBold))
+        }
+        i = endBold + 2
+    }
+}
+
+@Composable
+private fun FormattedChangelog(
+    rawNotes: String,
+    compact: Boolean,
+) {
+    val lang = LocalAppLang.current
+    val blocks = remember(rawNotes, lang) {
+        val localized = extractLocalizedChangelog(rawNotes, lang)
+        parseChangelogBlocks(localized)
+    }
+
+    if (blocks.isEmpty()) {
+        Txt(
+            "Melhorias gerais de desempenho e estabilidade.",
+            if (compact) 12.5.sp else 13.5.sp,
+            color = T.c.muted,
+        )
+        return
+    }
+
+    val ink = T.c.ink
+    val bodyCol = T.c.ink.copy(alpha = 0.84f)
+    val fontSize = if (compact) 12.5.sp else 13.5.sp
+    val lineH = if (compact) 17.5.sp else 19.5.sp
+
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp),
+    ) {
+        blocks.forEachIndexed { idx, block ->
+            when (block) {
+                is ChangelogBlock.Heading -> {
+                    if (idx > 0) Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(T.c.blue.copy(alpha = 0.13f))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = block.text.uppercase(),
+                            color = T.c.blue,
+                            fontSize = if (compact) 10.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GeelyFont,
+                            style = BaseText,
+                        )
+                    }
+                }
+                is ChangelogBlock.Bullet -> {
+                    val annotated = remember(block.text, ink, bodyCol) {
+                        buildFormattedLine(block.text, ink, bodyCol)
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = if (block.indent) 14.dp else 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            Modifier
+                                .padding(top = if (compact) 6.dp else 7.dp)
+                                .size(if (block.indent) 4.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(if (block.indent) T.c.muted else T.c.blue),
+                        )
+                        Text(
+                            text = annotated,
+                            fontSize = fontSize,
+                            lineHeight = lineH,
+                            fontFamily = Inter,
+                            style = BaseText,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                is ChangelogBlock.Paragraph -> {
+                    val annotated = remember(block.text, ink, bodyCol) {
+                        buildFormattedLine(block.text, ink, bodyCol)
+                    }
+                    Text(
+                        text = annotated,
+                        fontSize = fontSize,
+                        lineHeight = lineH,
+                        fontFamily = Inter,
+                        style = BaseText,
+                    )
+                }
             }
         }
     }
