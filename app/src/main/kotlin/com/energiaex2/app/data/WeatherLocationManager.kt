@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Geocoder
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
+import android.os.Looper
 import android.util.Log
 import com.energiaex2.app.BuildConfig
 import com.energiaex2.app.ui.I18n
@@ -42,6 +45,21 @@ data class WeatherState(
     val updatedMs: Long = 0L,
 )
 
+data class CompassState(
+    val headingDeg: Float? = null,
+    val gpsEnabled: Boolean = true,
+    val hasFix: Boolean = false,
+) {
+    val cardinal: String
+        get() {
+            val d = headingDeg ?: return "--"
+            val norm = ((d % 360f) + 360f) % 360f
+            val dirs = arrayOf("N", "NE", "L", "SE", "S", "SO", "O", "NO")
+            val idx = (((norm + 22.5f) / 45f).toInt()) % 8
+            return dirs[idx]
+        }
+}
+
 /**
  * Obtém localização via GPS/rede da central (Cidade · Bairro) e previsão do tempo gratuita via Open-Meteo,
  * com cache em Db.settings e atualização a cada 15 minutos.
@@ -70,12 +88,56 @@ object WeatherLocationManager {
     )
     val weather: StateFlow<WeatherState> = _weather
 
+    private val _compass = MutableStateFlow(
+        if (BuildConfig.DEMO) CompassState(headingDeg = 42f, gpsEnabled = true, hasFix = true)
+        else CompassState()
+    )
+    val compass: StateFlow<CompassState> = _compass
+
     private var job: Job? = null
+    private var gpsListenerRegistered = false
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
             Log.w(TAG, "Erro no WeatherLocationManager", t)
         }
     )
+
+    @SuppressLint("MissingPermission")
+    private fun startGpsCompass(app: Context) {
+        if (gpsListenerRegistered) return
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val enabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        val last = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+        _compass.value = CompassState(
+            headingDeg = if (last != null && last.hasBearing() && (last.bearing != 0f || last.speed > 0.5f)) last.bearing else _compass.value.headingDeg,
+            gpsEnabled = enabled,
+            hasFix = last != null,
+        )
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                val prev = _compass.value.headingDeg
+                val bearing = if (location.hasBearing() && (location.speed > 0.8f || prev == null)) {
+                    ((location.bearing % 360f) + 360f) % 360f
+                } else {
+                    prev
+                }
+                _compass.value = CompassState(headingDeg = bearing, gpsEnabled = true, hasFix = true)
+            }
+            override fun onProviderEnabled(provider: String) {
+                _compass.value = _compass.value.copy(gpsEnabled = true)
+            }
+            override fun onProviderDisabled(provider: String) {
+                _compass.value = _compass.value.copy(gpsEnabled = false, hasFix = false)
+            }
+            @Deprecated("Deprecated in API 29")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        }
+        val ok = runCatching {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_500L, 0f, listener, Looper.getMainLooper())
+            true
+        }.getOrDefault(false)
+        if (ok) gpsListenerRegistered = true
+    }
 
     @Synchronized
     fun start(context: Context) {
@@ -83,6 +145,7 @@ object WeatherLocationManager {
         val app = context.applicationContext
         val db = runCatching { Db.get(app) }.getOrNull()
         loadCache(db)
+        startGpsCompass(app)
         job = scope.launch {
             while (isActive) {
                 val age = System.currentTimeMillis() - _weather.value.updatedMs

@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,6 +69,7 @@ import com.energiaex2.app.car.CarState
 import com.energiaex2.app.car.Charge
 import com.energiaex2.app.car.Plug
 import com.energiaex2.app.car.Source
+import com.energiaex2.app.data.AppUpdater
 import com.energiaex2.app.data.Db
 import com.energiaex2.app.data.Energy
 import com.energiaex2.app.data.Recorder
@@ -94,6 +97,8 @@ import com.energiaex2.app.ui.screens.StationsScreen
 import com.energiaex2.app.ui.screens.TripPricePicker
 import com.energiaex2.app.ui.screens.SupplyScreen
 import com.energiaex2.app.ui.screens.TripsScreen
+import com.energiaex2.app.ui.screens.UpdateNoticeDialog
+import com.energiaex2.app.ui.screens.UpdatesScreen
 import com.energiaex2.app.ui.screens.historyFactor
 
 sealed class View(val nav: View? = null, val wide: Boolean = false) {
@@ -114,9 +119,11 @@ sealed class View(val nav: View? = null, val wide: Boolean = false) {
     data object DiagLogs : View(wide = true)
     data object FieldTrackerV : View(wide = true)
     data object About : View()
+    data object Updates : View(About)
 }
 
 /** Estado da tela compartilhado entre as abas. */
+@Stable
 class AppState(val db: Db, initialView: View = View.Trips) {
     var view by mutableStateOf<View>(initialView)
     var scenario by mutableStateOf(Scenario())
@@ -198,6 +205,17 @@ fun App(state: AppState) {
             )
         }
         if (tripOpen && active != null) TripPricePicker(state, active.id) { tripOpen = false }
+
+        // Popup automático quando há nova versão disponível no GitHub.
+        val upd by AppUpdater.state.collectAsState()
+        val rel = upd.latest
+        if (upd.showPopup && rel != null && state.view != View.Updates) {
+            UpdateNoticeDialog(
+                state = state,
+                upd = upd,
+                release = rel,
+            )
+        }
     }
 }
 
@@ -233,6 +251,7 @@ private fun Center(state: AppState) {
             View.DiagLogs -> DiagLogsScreen(state)
             View.FieldTrackerV -> FieldTrackerScreen(state)
             View.About -> AboutScreen(state)
+            View.Updates -> UpdatesScreen(state)
         }
     }
 }

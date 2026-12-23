@@ -55,18 +55,23 @@ data class CarState(
     val battery12vV: Float? = null,
     /** Ar-condicionado / HVAC completo. */
     val acOn: Boolean? = null,
+    /** Compressor A/C ligado (HVAC_AC_ON / ACON). */
+    val hvacAcCompressorOn: Boolean? = null,
     /** Temperatura selecionada no ar-condicionado em °C (17..32°C: 17..24=Frio, 25..32=Quente). */
     val hvacTempC: Float? = null,
     /** Temperatura bruta do VHAL (0..30 = 17.0..32.0°C em passos de 0.5°C). */
     val hvacTempRaw: Int? = null,
     /** Velocidade do ventilador (0..8). */
     val hvacFanSpeed: Int? = null,
-    /** Direção do vento (0=rosto, 1=rosto+pés, 2=pés, 3=vidro+pés). */
+    /** Direção do vento (0=rosto, 1=rosto+pés, 2=pés, 3=vidro+pés, 4=vidro). */
     val hvacWindDir: Int? = null,
+    val hvacDefrostFront: Boolean? = null,
     val hvacDefrostRear: Boolean? = null,
-    val hvacAutoOn: Boolean? = null,
     val hvacRecircOn: Boolean? = null,
+    /** Refrigeração Rápida ativa. */
     val hvacMaxCoolOn: Boolean? = null,
+    /** Aquecimento Rápido ativo. */
+    val hvacQuickHeatOn: Boolean? = null,
     /** Portas, Frunk, Porta-malas e Vidros. */
     val frunkOpen: Boolean? = null,
     val trunkOpen: Boolean? = null,

@@ -1,9 +1,11 @@
 package com.energiaex2.app.car
 
 import android.car.Car
+import android.car.hardware.CarPropertyValue
 import android.car.hardware.property.CarPropertyManager
 import android.content.Context
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import com.energiaex2.app.car.VehicleProps as P
 import com.energiaex2.app.data.DiagLogger
@@ -28,11 +30,52 @@ class CarReader(context: Context) {
     private val wrapped = HashMap<Int, Wrapped?>()
     private var lastSig: String? = null
     private var lastLogMs: Long = 0L
+    private var passiveRegistered = false
 
     private class Wrapped(val propertyId: Int, val idObject: Any, val idIface: Class<*>)
 
     /** true se o serviço de carro existe e respondeu. */
     fun available(): Boolean = manager() != null
+
+    /**
+     * Registra callbacks passivos no CarPropertyManager para detectar imediatamente mudanças
+     * feitas em qualquer outro lugar do carro (volante, painel rápido ou app de fábrica).
+     */
+    fun registerPassiveListener(onChanged: (propId: Int) -> Unit) {
+        if (passiveRegistered) return
+        val m = manager() ?: return
+        passiveRegistered = true
+        val cb = object : CarPropertyManager.CarPropertyEventCallback {
+            override fun onChangeEvent(value: CarPropertyValue<*>?) {
+                val pid = value?.propertyId ?: return
+                onChanged(pid)
+            }
+            override fun onErrorEvent(propId: Int, zone: Int) {}
+        }
+        val props = intArrayOf(
+            P.PHEV_DRV_MODE_SET,
+            P.PHEV_DRV_MODE,
+            P.AP_DRIVE_MODE_SET_STATUS,
+            P.ENERGY_REGEN_LEVEL,
+            P.REGENCY_LEVEL,
+            P.EVDT_MODE,
+            P.AC_POWER,
+            P.HVAC_AC_ON,
+            P.ACON,
+            P.HVAC_FAN_SPEED_ADJUST,
+            P.HVAC_FAN_DIRECTION,
+            P.HVAC_TEMPERATURE_SET_AOSP,
+            P.HVAC_TEMPERATURE_ADJUST,
+            P.HVAC_RECIRC_ON,
+            P.HVAC_DEFROSTER,
+            P.HVAC_MAX_DEFROST_ON,
+            P.HVAC_ELECTRIC_DEFROSTER_ON,
+            P.HVAC_MAX_AC_ON,
+        )
+        for (pid in props) {
+            runCatching { m.registerCallback(cb, pid, 0f) }
+        }
+    }
 
     fun read(): CarState {
         val m = manager() ?: return CarState(source = Source.NONE)
@@ -79,10 +122,12 @@ class CarReader(context: Context) {
         val eClim = float(m, P.ED_CLIMATE_ENERGY_FLOW)?.takeIf { it.isFinite() && it in 0f..100f }
         val eBatt = float(m, P.ED_BATTERY_ENERGY_FLOW)?.takeIf { it.isFinite() && it in 0f..100f }
         val eOther = float(m, P.ED_OTHER_ENERGY_FLOW)?.takeIf { it.isFinite() && it in 0f..100f }
-        val regenRaw = int(m, P.ENERGY_REGEN_LEVEL)
+        val regenRaw = int(m, P.ENERGY_REGEN_LEVEL) ?: int(m, P.REGENCY_LEVEL)
         val regen = decodeRegen(regenRaw)
-        val regenInt = decodeRegenInt(regenRaw)
-        val drvModeSet = int(m, P.PHEV_DRV_MODE_SET)?.takeIf { it in 1..3 }
+        val regenInt = decodeRegenInt(regenRaw) ?: decodeRegenInt(int(m, P.REGENCY_LEVEL))
+        val drvModeSet = decodeDriveMode(int(m, P.PHEV_DRV_MODE))
+            ?: decodeDriveMode(int(m, P.PHEV_DRV_MODE_SET))
+            ?: decodeDriveMode(int(m, P.AP_DRIVE_MODE_SET_STATUS))
         val ignState = int(m, P.IGNITION_STATE)
         val v12Raw = int(m, P.BODY_BATTERY_U_BATT_INFO)
         val v12 = when {
@@ -98,15 +143,27 @@ class CarReader(context: Context) {
             2, 0 -> false
             else -> bool(m, P.AC_POWER)
         }
+        val acCompRaw = int(m, P.HVAC_AC_ON) ?: int(m, P.ACON)
+        val acCompOn = when (acCompRaw) {
+            1 -> true
+            0, 2 -> false
+            else -> bool(m, P.HVAC_AC_ON) ?: bool(m, P.ACON)
+        }
         val hvacTempRaw = int(m, P.HVAC_TEMPERATURE_ADJUST, 1)?.takeIf { it in 0..30 }
         val hvacTempC = float(m, P.HVAC_TEMPERATURE_SET_AOSP, 1)?.takeIf { it.isFinite() && it in 16f..33f }
             ?: hvacTempRaw?.let { 17f + it * 0.5f }
         val hvacFan = int(m, P.HVAC_FAN_SPEED_ADJUST)?.takeIf { it in 0..8 }
-        val hvacDir = int(m, P.HVAC_FAN_DIRECTION)?.takeIf { it in 0..3 }
+        val hvacDir = int(m, P.HVAC_FAN_DIRECTION)?.takeIf { it in 0..4 }
+        val hvacDefFront = bool(m, P.HVAC_MAX_DEFROST_ON, P.AREA_HVAC_MAX_DEFROST)
+            ?: int(m, P.HVAC_DEFROSTER, 1)?.let { it == 1 }
         val hvacDefRear = int(m, P.HVAC_DEFROSTER, 2)?.let { it == 1 }
-        val hvacAuto = int(m, P.HVAC_AUTO_ON)?.let { it == 1 }
+            ?: bool(m, P.HVAC_ELECTRIC_DEFROSTER_ON, 2)
         val hvacRecirc = int(m, P.HVAC_RECIRC_ON, 0)?.let { it == 1 }
-        val hvacMaxCool = int(m, P.HVAC_MAX_AC_ON)?.let { it == 1 }
+        val topSpeedMode = runCatching {
+            Settings.Global.getInt(app.contentResolver, P.SETTINGS_HVAC_TOP_SPEED, 0)
+        }.getOrDefault(0)
+        val hvacMaxCool = (topSpeedMode == 1) || (int(m, P.HVAC_MAX_AC_ON) == 1)
+        val hvacQuickHeat = topSpeedMode == 2
 
         val frunkOpen = int(m, P.BCM_HOOD_STATUS)?.let { it == 1 }
         val trunkOpen = int(m, P.BODY_DOOR_TRUNK_DOOR_POS)?.let { it > 0 }
@@ -179,14 +236,16 @@ class CarReader(context: Context) {
             ignitionState = ignState,
             battery12vV = v12,
             acOn = acPower,
+            hvacAcCompressorOn = acCompOn,
             hvacTempC = hvacTempC,
             hvacTempRaw = hvacTempRaw,
             hvacFanSpeed = hvacFan,
             hvacWindDir = hvacDir,
+            hvacDefrostFront = hvacDefFront,
             hvacDefrostRear = hvacDefRear,
-            hvacAutoOn = hvacAuto,
             hvacRecircOn = hvacRecirc,
             hvacMaxCoolOn = hvacMaxCool,
+            hvacQuickHeatOn = hvacQuickHeat,
             frunkOpen = frunkOpen,
             trunkOpen = trunkOpen,
             anyDoorOpen = anyDoorOpen,
@@ -289,6 +348,23 @@ class CarReader(context: Context) {
                 return true
             }
             Log.w(TAG, "setIntProperty($tag=0x${propId.toString(16)}, $value) falhou, tentando ICarProperty", direct.exceptionOrNull())
+        }
+        return writeViaICarProperty(propId, area, value, tag)
+    }
+
+    /** Escreve um booleano numa propriedade do VHAL (ex: HVAC_MAX_DEFROST_ON, HVAC_ELECTRIC_DEFROSTER_ON). */
+    fun writeBool(propId: Int, value: Boolean, area: Int = 0, tag: String = "prop"): Boolean {
+        val m = manager()
+        if (m != null) {
+            val direct = runCatching { m.setBooleanProperty(propId, area, value) }
+            if (direct.isSuccess) {
+                DiagLogger.logEvent(
+                    "CAR_WRITE",
+                    tag,
+                    JSONObject().put("prop", "0x${propId.toString(16)}").put("area", area).put("val", value).put("via", "pm"),
+                )
+                return true
+            }
         }
         return writeViaICarProperty(propId, area, value, tag)
     }
@@ -448,6 +524,15 @@ class CarReader(context: Context) {
         val n = abs(raw).coerceIn(0f, 140f)
         // Correção do EX2: o VHAL mostra 1 km/h a menos que o painel acima de 10 km/h.
         return if (n >= 10f) (n + 1f).coerceIn(0f, 140f) else n
+    }
+
+    private fun decodeDriveMode(v: Int?): Int? = when (v) {
+        P.DRV_MODE_COMFORT, P.DRV_MODE_ECO, P.DRV_MODE_SPORT -> v
+        // Possíveis enums ECARX retornados em leitura passiva (0x22010101=Eco, 0x22010102=Comfort, 0x22010103=Sport)
+        0x22010101 -> P.DRV_MODE_ECO
+        0x22010102 -> P.DRV_MODE_COMFORT
+        0x22010103 -> P.DRV_MODE_SPORT
+        else -> null
     }
 
     private fun decodeRegen(v: Int?): String? = when (v) {

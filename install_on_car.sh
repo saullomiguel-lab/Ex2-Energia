@@ -4,7 +4,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APK="$SCRIPT_DIR/releases/Ex2-Energia-v1.0.1-car.apk"
+APK="$SCRIPT_DIR/releases/Ex2-Energia-v1.2.0-car.apk"
 TARGET="${1:-}"
 
 if [ ! -f "$APK" ]; then

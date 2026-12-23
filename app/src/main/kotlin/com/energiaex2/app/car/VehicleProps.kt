@@ -21,6 +21,8 @@ object VehicleProps {
     const val CURRENT_GEAR = 0x11400401
     const val IGNITION_STATE = 0x2140800B             // int, 0=OFF, 1=ACC, 2=ON/READY
     const val PHEV_DRV_MODE_SET = 0x214020D5          // int, R/W: 2=Eco, 1=Conforto, 3=Sport
+    const val PHEV_DRV_MODE = 0x214020D7              // int, R: estado atual do modo de condução
+    const val AP_DRIVE_MODE_SET_STATUS = 0x21403000   // int, R: fallback de status de condução
     const val IPK_AVERAGE_POWER_CONSUMPTION = 0x2140A6AA // int, (raw/10f)-20f kWh/100km
 
     // Modos de condução (PHEV_DRV_MODE_SET)
@@ -70,7 +72,8 @@ object VehicleProps {
     const val ED_OTHER_ENERGY_FLOW = 0x2160A6EC         // float, % Baixa tensão / Outros
 
     // Nível de regeneração (confirmado ao vivo no EX2)
-    const val ENERGY_REGEN_LEVEL = 0x2140A6F3           // int (enum ECARX)
+    const val ENERGY_REGEN_LEVEL = 0x2140A6F3           // int (1..3 ou enum ECARX)
+    const val REGENCY_LEVEL = 0x2140A201                // int (fallback de leitura)
     const val REGEN_OFF = 0
     const val REGEN_LOW = 537003265
     const val REGEN_MID = 537003266
@@ -80,15 +83,19 @@ object VehicleProps {
     // Bateria 12V, Ar-condicionado (HVAC) e corrente AC configurada (confirmados ao vivo no EX2)
     const val BODY_BATTERY_U_BATT_INFO = 0x21408006     // int, décimos de Volt (ex: 137 = 13,7 V)
     const val AC_POWER = 0x2140A625                     // int, R: 2=OFF, 1=ON | W: 1=toggle/ligar
+    const val ACON = 0x2140A626                         // int, fallback compressor A/C (1=ON, 2/0=OFF)
     const val HVAC_TEMPERATURE_SET_AOSP = 0x15600503    // float (358614275), área 1: 17.0..32.0°C (propriedade padrão AOSP)
     const val HVAC_TEMPERATURE_ADJUST = 0x25401036      // int, área 1: 0..30 (17.0..32.0°C em passos de 0.5, fallback)
     const val HVAC_FAN_SPEED_ADJUST = 0x2140101F        // int, R/W: 0..8
-    const val HVAC_FAN_DIRECTION = 0x21401020           // int, R/W: 0=rosto, 1=rosto+pés, 2=pés, 3=pés+vidro
-    const val HVAC_AC_ON = 0x21401023                   // int, R/W: 1=ON
-    const val HVAC_AUTO_ON = 0x21401027                 // int, R/W: 1=AUTO
+    const val HVAC_FAN_DIRECTION = 0x21401020           // int, R/W: 0=rosto, 1=rosto+pés, 2=pés, 3=pés+vidro, 4=vidro
+    const val HVAC_AC_ON = 0x21401023                   // int, R/W: 1=ON, 0=OFF
     const val HVAC_RECIRC_ON = 0x21401026               // int, R(area 0): 1=interno | W(area 117): 1=toggle
-    const val HVAC_DEFROSTER = 0x23401024               // int, área 2=traseiro (R: 1=ON, W: 1=toggle)
-    const val HVAC_MAX_AC_ON = 0x2140102F               // int, R/W: 1=Max Frio
+    const val HVAC_DEFROSTER = 0x23401024               // int, área 1=dianteiro, área 2=traseiro (R: 1=ON, W: 1=toggle)
+    const val HVAC_MAX_DEFROST_ON = 0x15200507          // bool, área 75: desembaçador dianteiro máximo
+    const val AREA_HVAC_MAX_DEFROST = 75
+    const val HVAC_ELECTRIC_DEFROSTER_ON = 0x13200514   // bool, área 2: desembaçador elétrico traseiro
+    const val HVAC_MAX_AC_ON = 0x2140102F               // int, R/W: 1=Refrigeração Rápida
+    const val SETTINGS_HVAC_TOP_SPEED = "settings_global_hvac_top_speed_mode" // 0=off, 1=Refrig. Rápida, 2=Aquec. Rápido
     const val CHARGING_AC_CURRENT_VAL = 0x2140A6D8      // int, corrente AC configurada (5..32 A)
 
     // Portas, Frunk, Porta-malas e Vidros

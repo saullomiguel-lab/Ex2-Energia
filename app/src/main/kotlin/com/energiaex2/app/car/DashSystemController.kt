@@ -318,7 +318,7 @@ object DashSystemController {
             sub = listOfNotNull(art, appName?.takeIf { it != title }).joinToString(" · ").ifEmpty { "Tocando agora" }
             playing = active.playbackState?.state == PlaybackState.STATE_PLAYING
             if (active.packageName.contains("carplay", ignoreCase = true)) cpActive = true
-            if (active.packageName.contains("adapter", ignoreCase = true) || active.packageName.contains("projection", ignoreCase = true)) aaActive = true
+            if (active.packageName.contains("aauto", ignoreCase = true) || active.packageName.contains("gearhead", ignoreCase = true)) aaActive = true
         } else {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             playing = am?.isMusicActive == true
@@ -405,7 +405,16 @@ object DashSystemController {
             }.getOrDefault(false)
             if (started) return true
         }
-        return openConnectivitySettings(ctx) || launchPkg(ctx, PKG_CARPLAY, "com.apple.carplay")
+        if (launchPkg(ctx, PKG_CARPLAY, "com.apple.carplay")) return true
+        val fallbackAct = runCatching {
+            ctx.startActivity(
+                Intent(Intent.ACTION_MAIN)
+                    .setClassName(PKG_PROJECTION_ADAPTER, ACT_CARPLAY_MAIN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            )
+            true
+        }.getOrDefault(false)
+        return fallbackAct || openConnectivitySettings(ctx)
     }
 
     fun launchAndroidAuto(ctx: Context): Boolean {
@@ -423,7 +432,16 @@ object DashSystemController {
             }.getOrDefault(false)
             if (started) return true
         }
-        return openConnectivitySettings(ctx) || launchPkg(ctx, PKG_ANDROID_AUTO, "com.google.android.projection.gearhead")
+        if (launchPkg(ctx, PKG_ANDROID_AUTO, "com.google.android.projection.gearhead")) return true
+        val fallbackAct = runCatching {
+            ctx.startActivity(
+                Intent(Intent.ACTION_MAIN)
+                    .setClassName(PKG_PROJECTION_ADAPTER, ACT_AUTO_MAIN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            )
+            true
+        }.getOrDefault(false)
+        return fallbackAct || openConnectivitySettings(ctx)
     }
 
     private fun openConnectivitySettings(ctx: Context): Boolean = runCatching {

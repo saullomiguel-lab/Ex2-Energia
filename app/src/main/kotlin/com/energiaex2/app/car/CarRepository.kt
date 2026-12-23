@@ -2,6 +2,7 @@ package com.energiaex2.app.car
 
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import com.energiaex2.app.BuildConfig
 import com.energiaex2.app.car.VehicleProps as P
@@ -88,6 +89,8 @@ object CarRepository {
 
     private val listeners = mutableListOf<(CarState) -> Unit>()
     private var job: Job? = null
+    private var passiveRefreshJob: Job? = null
+    private var appCtx: Context? = null
     private lateinit var reader: CarReader
     private var db: Db? = null
     private val errHandler = CoroutineExceptionHandler { _, t ->
@@ -96,6 +99,7 @@ object CarRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errHandler)
 
     // Cooldown otimista por campo escrito (3 s) para o polling de 1 Hz não sobrescrever antes da ECU atualizar.
+    // É limpo imediatamente assim que o carro confirmar o valor ou disparar mudança passiva externa.
     private val overrideLock = Any()
     private var ovV2lSwitch: Pair<Boolean, Long>? = null
     private var ovV2lProtect: Pair<Int, Long>? = null
@@ -104,14 +108,16 @@ object CarRepository {
     private var ovRegen: Pair<Int, Long>? = null
     private var ovEvdtMode: Pair<Int, Long>? = null
     private var ovAcOn: Pair<Boolean, Long>? = null
+    private var ovAcCompOn: Pair<Boolean, Long>? = null
     private var ovHvacTempC: Pair<Float, Long>? = null
     private var ovHvacTemp: Pair<Int, Long>? = null
     private var ovHvacFan: Pair<Int, Long>? = null
     private var ovHvacDir: Pair<Int, Long>? = null
+    private var ovHvacDefFront: Pair<Boolean, Long>? = null
     private var ovHvacDefRear: Pair<Boolean, Long>? = null
-    private var ovHvacAuto: Pair<Boolean, Long>? = null
     private var ovHvacRecirc: Pair<Boolean, Long>? = null
     private var ovHvacMaxCool: Pair<Boolean, Long>? = null
+    private var ovHvacQuickHeat: Pair<Boolean, Long>? = null
     private var ovAeb: Pair<Boolean, Long>? = null
     private var ovHdc: Pair<Boolean, Long>? = null
     private var ovEsc: Pair<Boolean, Long>? = null
@@ -120,6 +126,9 @@ object CarRepository {
     private var ovFrunkOpen: Pair<Boolean, Long>? = null
     private var ovTrunkOpen: Pair<Boolean, Long>? = null
     private var ovWindowOpen: Pair<Boolean, Long>? = null
+
+    /** Estado salvo antes de ativar Refrig. Rápida ou Aquec. Rápido (tempC, fan, dir). */
+    private var savedBeforeQuick: Triple<Int, Int, Int>? = null
 
     @Volatile private var lastDriveWriteMs: Long = 0L
     private var regenRetryJob: Job? = null
@@ -138,6 +147,7 @@ object CarRepository {
     fun start(context: Context) {
         if (job != null) return
         val app = context.applicationContext
+        appCtx = app
         reader = CarReader(app)
         db = runCatching { Db.get(app) }.getOrNull()
         loadChargeControlFromDb()
@@ -145,15 +155,73 @@ object CarRepository {
         job = scope.launch {
             var t = 0
             while (isActive) {
+                if (!BuildConfig.DEMO) {
+                    runCatching { reader.registerPassiveListener(::onPassiveVhalChange) }
+                }
                 val raw = if (BuildConfig.DEMO) demo(t++) else runCatching { reader.read() }.getOrElse { CarState(Source.NONE) }
-                val s = applyOptimisticOverrides(raw)
-                _state.value = s
-                pushLive(s)
-                evaluateChargeControl(s)
-                evaluateAutoRestore(s)
-                synchronized(listeners) { listeners.toList() }.forEach { runCatching { it(s) } }
+                publishSample(raw)
                 delay(1000)
             }
+        }
+    }
+
+    private fun publishSample(raw: CarState) {
+        val s = applyOptimisticOverrides(raw)
+        _state.value = s
+        pushLive(s)
+        evaluateChargeControl(s)
+        evaluateAutoRestore(s)
+        synchronized(listeners) { listeners.toList() }.forEach { runCatching { it(s) } }
+    }
+
+    /**
+     * Chamado pelo callback passivo do VHAL quando o carro muda algum parâmetro externamente
+     * (volante, painel rápido, app nativo de clima ou modos de condução).
+     */
+    private fun onPassiveVhalChange(propId: Int) {
+        val now = SystemClock.uptimeMillis()
+        // Se a mudança veio de fora (não foi um eco nos últimos 450 ms de escrita nossa), limpa o override.
+        synchronized(overrideLock) {
+            fun clearIfExternal(cur: Pair<*, Long>?): Boolean = cur != null && (now - cur.second) > 450L
+            when (propId) {
+                P.PHEV_DRV_MODE, P.PHEV_DRV_MODE_SET, P.AP_DRIVE_MODE_SET_STATUS ->
+                    if (clearIfExternal(ovDriveMode)) ovDriveMode = null
+                P.ENERGY_REGEN_LEVEL, P.REGENCY_LEVEL ->
+                    if (clearIfExternal(ovRegen)) ovRegen = null
+                P.EVDT_MODE ->
+                    if (clearIfExternal(ovEvdtMode)) ovEvdtMode = null
+                P.AC_POWER ->
+                    if (clearIfExternal(ovAcOn)) ovAcOn = null
+                P.HVAC_AC_ON, P.ACON ->
+                    if (clearIfExternal(ovAcCompOn)) ovAcCompOn = null
+                P.HVAC_FAN_SPEED_ADJUST ->
+                    if (clearIfExternal(ovHvacFan)) ovHvacFan = null
+                P.HVAC_FAN_DIRECTION ->
+                    if (clearIfExternal(ovHvacDir)) ovHvacDir = null
+                P.HVAC_TEMPERATURE_SET_AOSP, P.HVAC_TEMPERATURE_ADJUST -> {
+                    if (clearIfExternal(ovHvacTempC)) ovHvacTempC = null
+                    if (clearIfExternal(ovHvacTemp)) ovHvacTemp = null
+                }
+                P.HVAC_RECIRC_ON ->
+                    if (clearIfExternal(ovHvacRecirc)) ovHvacRecirc = null
+                P.HVAC_MAX_DEFROST_ON ->
+                    if (clearIfExternal(ovHvacDefFront)) ovHvacDefFront = null
+                P.HVAC_DEFROSTER, P.HVAC_ELECTRIC_DEFROSTER_ON -> {
+                    if (clearIfExternal(ovHvacDefFront)) ovHvacDefFront = null
+                    if (clearIfExternal(ovHvacDefRear)) ovHvacDefRear = null
+                }
+                P.HVAC_MAX_AC_ON -> {
+                    if (clearIfExternal(ovHvacMaxCool)) ovHvacMaxCool = null
+                    if (clearIfExternal(ovHvacQuickHeat)) ovHvacQuickHeat = null
+                }
+            }
+        }
+        if (BuildConfig.DEMO || !::reader.isInitialized) return
+        passiveRefreshJob?.cancel()
+        passiveRefreshJob = scope.launch {
+            delay(60L)
+            val raw = runCatching { reader.read() }.getOrNull() ?: return@launch
+            publishSample(raw)
         }
     }
 
@@ -309,33 +377,68 @@ object CarRepository {
         scope.launch { reader.writeInt(P.EVDT_MODE, raw, tag = "evdt_mode") }
     }
 
-    /** Liga/desliga o A/C (desligar zera ventilador; ligar ativa ventilador se estiver em 0). */
+    /** Liga/desliga o ar-condicionado completo (igual ao botão Power do app de clima do carro). */
     fun setAcPower(on: Boolean) {
         val cur = _state.value
         val now = SystemClock.uptimeMillis()
         synchronized(overrideLock) {
             ovAcOn = on to now
-            if (!on) ovHvacFan = 0 to now
-            else if ((cur.hvacFanSpeed ?: 0) == 0) ovHvacFan = 2 to now
+            if (!on) {
+                ovHvacFan = 0 to now
+                ovHvacMaxCool = false to now
+                ovHvacQuickHeat = false to now
+            } else if ((cur.hvacFanSpeed ?: 0) == 0) {
+                ovHvacFan = 2 to now
+            }
         }
         _state.value = cur.copy(
             acOn = on,
             hvacFanSpeed = if (!on) 0 else if ((cur.hvacFanSpeed ?: 0) == 0) 2 else cur.hvacFanSpeed,
             hvacMaxCoolOn = if (!on) false else cur.hvacMaxCoolOn,
+            hvacQuickHeatOn = if (!on) false else cur.hvacQuickHeatOn,
         )
         if (BuildConfig.DEMO) {
             dAcOn = on
-            if (!on) { dHvacFan = 0; dHvacMaxCool = false } else if (dHvacFan == 0) dHvacFan = 2
+            if (!on) { dHvacFan = 0; dHvacMaxCool = false; dHvacQuickHeat = false } else if (dHvacFan == 0) dHvacFan = 2
             return
         }
         if (!::reader.isInitialized) return
         scope.launch {
             if (!on) {
+                writeTopSpeedSetting(0)
+                reader.writeInt(P.HVAC_MAX_AC_ON, 0, tag = "hvac_max_cool_off")
                 reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, 0, tag = "ac_off_fan0")
             } else {
                 val targetFan = if ((cur.hvacFanSpeed ?: 0) <= 0) 2 else cur.hvacFanSpeed!!
                 reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, targetFan, tag = "ac_on_fan")
                 if (cur.acOn != true) reader.writeInt(P.AC_POWER, 1, tag = "ac_power_on")
+            }
+        }
+    }
+
+    /** Liga/desliga o compressor A/C (botão "A/C" do app de clima do carro). */
+    fun toggleHvacAcCompressor() {
+        val cur = _state.value
+        val next = !(cur.hvacAcCompressorOn ?: false)
+        val now = SystemClock.uptimeMillis()
+        synchronized(overrideLock) {
+            ovAcCompOn = next to now
+            if (next) ovAcOn = true to now
+        }
+        _state.value = cur.copy(
+            hvacAcCompressorOn = next,
+            acOn = if (next) true else cur.acOn,
+        )
+        if (BuildConfig.DEMO) {
+            dAcCompOn = next
+            if (next) dAcOn = true
+            return
+        }
+        if (!::reader.isInitialized) return
+        scope.launch {
+            val ok = reader.writeInt(P.HVAC_AC_ON, if (next) 1 else 0, tag = "hvac_ac_comp")
+            if (!ok) {
+                reader.writeInt(P.ACON, if (next) 1 else 2, tag = "hvac_acon_fallback")
             }
         }
     }
@@ -355,16 +458,19 @@ object CarRepository {
             ovHvacTemp = raw to now
             ovAcOn = true to now
             ovHvacMaxCool = false to now
+            ovHvacQuickHeat = false to now
         }
         _state.value = _state.value.copy(
             hvacTempC = clean.toFloat(),
             hvacTempRaw = raw,
             acOn = true,
             hvacMaxCoolOn = false,
+            hvacQuickHeatOn = false,
         )
-        if (BuildConfig.DEMO) { dHvacTempRaw = raw; dAcOn = true; dHvacMaxCool = false; return }
+        if (BuildConfig.DEMO) { dHvacTempRaw = raw; dAcOn = true; dHvacMaxCool = false; dHvacQuickHeat = false; return }
         if (!::reader.isInitialized) return
         scope.launch {
+            writeTopSpeedSetting(0)
             val ok = reader.writeFloat(P.HVAC_TEMPERATURE_SET_AOSP, clean.toFloat(), area = 1, tag = "hvac_temp_c")
             if (!ok) {
                 reader.writeInt(P.HVAC_TEMPERATURE_ADJUST, raw, area = 1, tag = "hvac_temp_raw")
@@ -379,37 +485,98 @@ object CarRepository {
         synchronized(overrideLock) {
             ovHvacFan = clean to now
             if (clean > 0) ovAcOn = true to now
-            ovHvacAuto = false to now
+            ovHvacMaxCool = false to now
+            ovHvacQuickHeat = false to now
         }
         _state.value = _state.value.copy(
             hvacFanSpeed = clean,
             acOn = if (clean > 0) true else _state.value.acOn,
-            hvacAutoOn = false,
+            hvacMaxCoolOn = false,
+            hvacQuickHeatOn = false,
         )
         if (BuildConfig.DEMO) {
             dHvacFan = clean
             if (clean > 0) dAcOn = true
-            dHvacAuto = false
+            dHvacMaxCool = false
+            dHvacQuickHeat = false
             return
         }
         if (!::reader.isInitialized) return
-        scope.launch { reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, clean, tag = "hvac_fan") }
+        scope.launch {
+            writeTopSpeedSetting(0)
+            reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, clean, tag = "hvac_fan")
+        }
     }
 
-    /** Direção do vento: 0=Rosto, 1=Rosto+Pés, 2=Pés, 3=Vidro+Pés. */
+    /** Direção do vento: 0=Rosto, 1=Rosto+Pés, 2=Pés, 3=Pés+Para-brisa, 4=Para-brisa. */
     fun setHvacWindDir(dir: Int) {
-        val clean = dir.coerceIn(0, 3)
+        val clean = dir.coerceIn(0, 4)
         val now = SystemClock.uptimeMillis()
         synchronized(overrideLock) {
             ovHvacDir = clean to now
-            ovHvacAuto = false to now
         }
-        _state.value = _state.value.copy(hvacWindDir = clean, hvacAutoOn = false)
-        if (BuildConfig.DEMO) { dHvacDir = clean; dHvacAuto = false; return }
+        _state.value = _state.value.copy(hvacWindDir = clean)
+        if (BuildConfig.DEMO) { dHvacDir = clean; return }
         if (!::reader.isInitialized) return
         scope.launch { reader.writeInt(P.HVAC_FAN_DIRECTION, clean, tag = "hvac_dir") }
     }
 
+    /** Botão independente Rosto (combina com Pés quando Pés estiver ativo, igual ao app de clima do carro). */
+    fun toggleHvacBlowFace() {
+        val cur = _state.value.hvacWindDir ?: 0
+        val next = when (cur) {
+            0 -> 0       // já é somente rosto
+            1 -> 2       // rosto+pés -> somente pés
+            2 -> 1       // pés -> rosto+pés
+            else -> 0    // para-brisa / pés+para-brisa -> rosto
+        }
+        setHvacWindDir(next)
+    }
+
+    /** Botão independente Pés (combina com Rosto ou Para-brisa, igual ao app de clima do carro). */
+    fun toggleHvacBlowFeet() {
+        val cur = _state.value.hvacWindDir ?: 0
+        val next = when (cur) {
+            0 -> 1       // rosto -> rosto+pés
+            1 -> 0       // rosto+pés -> rosto
+            2 -> 2       // já é somente pés
+            3 -> 4       // pés+para-brisa -> para-brisa
+            4 -> 3       // para-brisa -> pés+para-brisa
+            else -> 2
+        }
+        setHvacWindDir(next)
+    }
+
+    /** Botão independente Para-brisa (combina com Pés quando Pés estiver ativo, igual ao app de clima do carro). */
+    fun toggleHvacBlowWindow() {
+        val cur = _state.value.hvacWindDir ?: 0
+        val next = when (cur) {
+            0, 1 -> 4    // rosto / rosto+pés -> para-brisa
+            2 -> 3       // pés -> pés+para-brisa
+            3 -> 2       // pés+para-brisa -> pés
+            4 -> 4       // já é somente para-brisa
+            else -> 4
+        }
+        setHvacWindDir(next)
+    }
+
+    /** Desembaçador dianteiro (botão do app de clima do carro). */
+    fun toggleHvacDefrostFront() {
+        val next = !(_state.value.hvacDefrostFront ?: false)
+        val now = SystemClock.uptimeMillis()
+        synchronized(overrideLock) { ovHvacDefFront = next to now }
+        _state.value = _state.value.copy(hvacDefrostFront = next)
+        if (BuildConfig.DEMO) { dHvacDefFront = next; return }
+        if (!::reader.isInitialized) return
+        scope.launch {
+            val ok = reader.writeBool(P.HVAC_MAX_DEFROST_ON, next, area = P.AREA_HVAC_MAX_DEFROST, tag = "hvac_defrost_front")
+            if (!ok) {
+                reader.writeInt(P.HVAC_DEFROSTER, 1, area = 1, tag = "hvac_defrost_front_fb")
+            }
+        }
+    }
+
+    /** Desembaçador traseiro (botão do app de clima do carro). */
     fun toggleHvacDefrostRear() {
         val next = !(_state.value.hvacDefrostRear ?: false)
         val now = SystemClock.uptimeMillis()
@@ -417,20 +584,12 @@ object CarRepository {
         _state.value = _state.value.copy(hvacDefrostRear = next)
         if (BuildConfig.DEMO) { dHvacDefRear = next; return }
         if (!::reader.isInitialized) return
-        scope.launch { reader.writeInt(P.HVAC_DEFROSTER, 1, area = 2, tag = "hvac_defrost_rear") }
-    }
-
-    fun toggleHvacAuto() {
-        val next = !(_state.value.hvacAutoOn ?: false)
-        val now = SystemClock.uptimeMillis()
-        synchronized(overrideLock) {
-            ovHvacAuto = next to now
-            if (next) ovAcOn = true to now
+        scope.launch {
+            val ok = reader.writeInt(P.HVAC_DEFROSTER, 1, area = 2, tag = "hvac_defrost_rear")
+            if (!ok) {
+                reader.writeBool(P.HVAC_ELECTRIC_DEFROSTER_ON, next, area = 2, tag = "hvac_defrost_rear_fb")
+            }
         }
-        _state.value = _state.value.copy(hvacAutoOn = next, acOn = if (next) true else _state.value.acOn)
-        if (BuildConfig.DEMO) { dHvacAuto = next; if (next) dAcOn = true; return }
-        if (!::reader.isInitialized) return
-        scope.launch { reader.writeInt(P.HVAC_AUTO_ON, if (next) 1 else 0, tag = "hvac_auto") }
     }
 
     fun toggleHvacRecirc() {
@@ -443,32 +602,188 @@ object CarRepository {
         scope.launch { reader.writeInt(P.HVAC_RECIRC_ON, 1, area = 117, tag = "hvac_recirc") }
     }
 
-    fun toggleHvacMaxCool() {
-        val next = !(_state.value.hvacMaxCoolOn ?: false)
+    /** Refrigeração Rápida (sincronizada com o modo top_speed=1 do app de clima do carro). */
+    fun toggleHvacQuickCool() {
+        val cur = _state.value
+        val next = !(cur.hvacMaxCoolOn ?: false)
         val now = SystemClock.uptimeMillis()
-        synchronized(overrideLock) {
-            ovHvacMaxCool = next to now
-            if (next) {
+        if (next) {
+            if (cur.hvacMaxCoolOn != true && cur.hvacQuickHeatOn != true) {
+                val curT = cur.hvacTempC?.toInt()?.coerceIn(17, 32) ?: 22
+                val curF = (cur.hvacFanSpeed ?: 3).coerceIn(1, 8)
+                val curD = (cur.hvacWindDir ?: 0).coerceIn(0, 4)
+                savedBeforeQuick = Triple(curT, curF, curD)
+            }
+            synchronized(overrideLock) {
+                ovHvacMaxCool = true to now
+                ovHvacQuickHeat = false to now
                 ovAcOn = true to now
+                ovAcCompOn = true to now
                 ovHvacTempC = 17f to now
                 ovHvacTemp = 0 to now
                 ovHvacFan = 8 to now
+                ovHvacDir = 0 to now
+                ovHvacRecirc = true to now
+            }
+            _state.value = cur.copy(
+                hvacMaxCoolOn = true,
+                hvacQuickHeatOn = false,
+                acOn = true,
+                hvacAcCompressorOn = true,
+                hvacTempC = 17f,
+                hvacTempRaw = 0,
+                hvacFanSpeed = 8,
+                hvacWindDir = 0,
+                hvacRecircOn = true,
+            )
+            if (BuildConfig.DEMO) {
+                dHvacMaxCool = true; dHvacQuickHeat = false; dAcOn = true; dAcCompOn = true
+                dHvacTempRaw = 0; dHvacFan = 8; dHvacDir = 0; dHvacRecirc = true
+                return
+            }
+            if (!::reader.isInitialized) return
+            scope.launch {
+                writeTopSpeedSetting(1)
+                reader.writeInt(P.HVAC_MAX_AC_ON, 1, tag = "hvac_quick_cool_on")
+                reader.writeFloat(P.HVAC_TEMPERATURE_SET_AOSP, 17f, area = 1, tag = "hvac_qc_temp")
+                reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, 8, tag = "hvac_qc_fan")
+                reader.writeInt(P.HVAC_AC_ON, 1, tag = "hvac_qc_ac")
+                reader.writeInt(P.HVAC_FAN_DIRECTION, 0, tag = "hvac_qc_dir")
+                if (cur.hvacRecircOn != true) reader.writeInt(P.HVAC_RECIRC_ON, 1, area = 117, tag = "hvac_qc_recirc")
+            }
+        } else {
+            val prev = savedBeforeQuick
+            savedBeforeQuick = null
+            val rTemp = prev?.first ?: 22
+            val rFan = prev?.second ?: 3
+            val rDir = prev?.third ?: 0
+            val rRaw = ((rTemp - 17) * 2).coerceIn(0, 30)
+            synchronized(overrideLock) {
+                ovHvacMaxCool = false to now
+                if (prev != null) {
+                    ovHvacTempC = rTemp.toFloat() to now
+                    ovHvacTemp = rRaw to now
+                    ovHvacFan = rFan to now
+                    ovHvacDir = rDir to now
+                }
+            }
+            _state.value = cur.copy(
+                hvacMaxCoolOn = false,
+                hvacTempC = if (prev != null) rTemp.toFloat() else cur.hvacTempC,
+                hvacTempRaw = if (prev != null) rRaw else cur.hvacTempRaw,
+                hvacFanSpeed = if (prev != null) rFan else cur.hvacFanSpeed,
+                hvacWindDir = if (prev != null) rDir else cur.hvacWindDir,
+            )
+            if (BuildConfig.DEMO) {
+                dHvacMaxCool = false
+                if (prev != null) { dHvacTempRaw = rRaw; dHvacFan = rFan; dHvacDir = rDir }
+                return
+            }
+            if (!::reader.isInitialized) return
+            scope.launch {
+                writeTopSpeedSetting(0)
+                reader.writeInt(P.HVAC_MAX_AC_ON, 0, tag = "hvac_quick_cool_off")
+                if (prev != null) {
+                    reader.writeFloat(P.HVAC_TEMPERATURE_SET_AOSP, rTemp.toFloat(), area = 1, tag = "hvac_qc_restore_temp")
+                    reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, rFan, tag = "hvac_qc_restore_fan")
+                    reader.writeInt(P.HVAC_FAN_DIRECTION, rDir, tag = "hvac_qc_restore_dir")
+                }
             }
         }
-        _state.value = _state.value.copy(
-            hvacMaxCoolOn = next,
-            acOn = if (next) true else _state.value.acOn,
-            hvacTempC = if (next) 17f else _state.value.hvacTempC,
-            hvacTempRaw = if (next) 0 else _state.value.hvacTempRaw,
-            hvacFanSpeed = if (next) 8 else _state.value.hvacFanSpeed,
-        )
-        if (BuildConfig.DEMO) {
-            dHvacMaxCool = next
-            if (next) { dAcOn = true; dHvacTempRaw = 0; dHvacFan = 8 }
-            return
+    }
+
+    /** Aquecimento Rápido (sincronizado com o modo top_speed=2 do app de clima do carro). */
+    fun toggleHvacQuickHeat() {
+        val cur = _state.value
+        val next = !(cur.hvacQuickHeatOn ?: false)
+        val now = SystemClock.uptimeMillis()
+        if (next) {
+            if (cur.hvacMaxCoolOn != true && cur.hvacQuickHeatOn != true) {
+                val curT = cur.hvacTempC?.toInt()?.coerceIn(17, 32) ?: 22
+                val curF = (cur.hvacFanSpeed ?: 3).coerceIn(1, 8)
+                val curD = (cur.hvacWindDir ?: 0).coerceIn(0, 4)
+                savedBeforeQuick = Triple(curT, curF, curD)
+            }
+            synchronized(overrideLock) {
+                ovHvacQuickHeat = true to now
+                ovHvacMaxCool = false to now
+                ovAcOn = true to now
+                ovAcCompOn = true to now
+                ovHvacTempC = 32f to now
+                ovHvacTemp = 30 to now
+                ovHvacFan = 8 to now
+                ovHvacDir = 1 to now
+                ovHvacRecirc = true to now
+            }
+            _state.value = cur.copy(
+                hvacQuickHeatOn = true,
+                hvacMaxCoolOn = false,
+                acOn = true,
+                hvacAcCompressorOn = true,
+                hvacTempC = 32f,
+                hvacTempRaw = 30,
+                hvacFanSpeed = 8,
+                hvacWindDir = 1,
+                hvacRecircOn = true,
+            )
+            if (BuildConfig.DEMO) {
+                dHvacQuickHeat = true; dHvacMaxCool = false; dAcOn = true; dAcCompOn = true
+                dHvacTempRaw = 30; dHvacFan = 8; dHvacDir = 1; dHvacRecirc = true
+                return
+            }
+            if (!::reader.isInitialized) return
+            scope.launch {
+                writeTopSpeedSetting(2)
+                reader.writeInt(P.HVAC_MAX_AC_ON, 0, tag = "hvac_qh_maxcool_off")
+                reader.writeFloat(P.HVAC_TEMPERATURE_SET_AOSP, 32f, area = 1, tag = "hvac_qh_temp")
+                reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, 8, tag = "hvac_qh_fan")
+                reader.writeInt(P.HVAC_AC_ON, 1, tag = "hvac_qh_ac")
+                reader.writeInt(P.HVAC_FAN_DIRECTION, 1, tag = "hvac_qh_dir")
+                if (cur.hvacRecircOn != true) reader.writeInt(P.HVAC_RECIRC_ON, 1, area = 117, tag = "hvac_qh_recirc")
+            }
+        } else {
+            val prev = savedBeforeQuick
+            savedBeforeQuick = null
+            val rTemp = prev?.first ?: 22
+            val rFan = prev?.second ?: 3
+            val rDir = prev?.third ?: 0
+            val rRaw = ((rTemp - 17) * 2).coerceIn(0, 30)
+            synchronized(overrideLock) {
+                ovHvacQuickHeat = false to now
+                if (prev != null) {
+                    ovHvacTempC = rTemp.toFloat() to now
+                    ovHvacTemp = rRaw to now
+                    ovHvacFan = rFan to now
+                    ovHvacDir = rDir to now
+                }
+            }
+            _state.value = cur.copy(
+                hvacQuickHeatOn = false,
+                hvacTempC = if (prev != null) rTemp.toFloat() else cur.hvacTempC,
+                hvacTempRaw = if (prev != null) rRaw else cur.hvacTempRaw,
+                hvacFanSpeed = if (prev != null) rFan else cur.hvacFanSpeed,
+                hvacWindDir = if (prev != null) rDir else cur.hvacWindDir,
+            )
+            if (BuildConfig.DEMO) {
+                dHvacQuickHeat = false
+                if (prev != null) { dHvacTempRaw = rRaw; dHvacFan = rFan; dHvacDir = rDir }
+                return
+            }
+            if (!::reader.isInitialized) return
+            scope.launch {
+                writeTopSpeedSetting(0)
+                if (prev != null) {
+                    reader.writeFloat(P.HVAC_TEMPERATURE_SET_AOSP, rTemp.toFloat(), area = 1, tag = "hvac_qh_restore_temp")
+                    reader.writeInt(P.HVAC_FAN_SPEED_ADJUST, rFan, tag = "hvac_qh_restore_fan")
+                    reader.writeInt(P.HVAC_FAN_DIRECTION, rDir, tag = "hvac_qh_restore_dir")
+                }
+            }
         }
-        if (!::reader.isInitialized) return
-        scope.launch { reader.writeInt(P.HVAC_MAX_AC_ON, if (next) 1 else 0, tag = "hvac_max_cool") }
+    }
+
+    private fun writeTopSpeedSetting(mode: Int) {
+        val ctx = appCtx ?: return
+        runCatching { Settings.Global.putInt(ctx.contentResolver, P.SETTINGS_HVAC_TOP_SPEED, mode) }
     }
 
     /** Abre o porta-malas dianteiro (Frunk) — só permitido em P. */
@@ -707,35 +1022,39 @@ object CarRepository {
         val now = SystemClock.uptimeMillis()
         var out = s
         synchronized(overrideLock) {
-            ovV2lSwitch?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(v2lSwitchOn = v) else ovV2lSwitch = null }
-            ovV2lProtect?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(v2lProtectPct = v) else ovV2lProtect = null }
-            ovSuperSaving?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(superSavingOn = v) else ovSuperSaving = null }
-            ovDriveMode?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(driveModeSet = v) else ovDriveMode = null }
+            ovV2lSwitch?.let { (v, ts) -> if (s.v2lSwitchOn == v || now - ts >= WRITE_COOLDOWN_MS) ovV2lSwitch = null else out = out.copy(v2lSwitchOn = v) }
+            ovV2lProtect?.let { (v, ts) -> if (s.v2lProtectPct == v || now - ts >= WRITE_COOLDOWN_MS) ovV2lProtect = null else out = out.copy(v2lProtectPct = v) }
+            ovSuperSaving?.let { (v, ts) -> if (s.superSavingOn == v || now - ts >= WRITE_COOLDOWN_MS) ovSuperSaving = null else out = out.copy(superSavingOn = v) }
+            ovDriveMode?.let { (v, ts) -> if (s.driveModeSet == v || now - ts >= WRITE_COOLDOWN_MS) ovDriveMode = null else out = out.copy(driveModeSet = v) }
             ovRegen?.let { (v, ts) ->
-                if (now - ts < WRITE_COOLDOWN_MS) {
+                if (s.regenLevelInt == v || now - ts >= WRITE_COOLDOWN_MS) {
+                    ovRegen = null
+                } else {
                     val lbl = when (v) { 1 -> "Baixa"; 2 -> "Média"; else -> "Alta" }
                     out = out.copy(regenLevelInt = v, regenLevel = lbl)
-                } else ovRegen = null
+                }
             }
-            ovEvdtMode?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(driveModeRaw = v) else ovEvdtMode = null }
-            ovAcOn?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(acOn = v) else ovAcOn = null }
-            ovHvacTempC?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacTempC = v) else ovHvacTempC = null }
-            ovHvacTemp?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacTempRaw = v) else ovHvacTemp = null }
-            ovHvacFan?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacFanSpeed = v) else ovHvacFan = null }
-            ovHvacDir?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacWindDir = v) else ovHvacDir = null }
-            ovHvacDefRear?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacDefrostRear = v) else ovHvacDefRear = null }
-            ovHvacAuto?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacAutoOn = v) else ovHvacAuto = null }
-            ovHvacRecirc?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacRecircOn = v) else ovHvacRecirc = null }
-            ovHvacMaxCool?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hvacMaxCoolOn = v) else ovHvacMaxCool = null }
-            ovAeb?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(aebOn = v) else ovAeb = null }
-            ovHdc?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(hdcOn = v) else ovHdc = null }
-            ovEsc?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(escOn = v) else ovEsc = null }
-            ovAutoHold?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(autoHoldOn = v) else ovAutoHold = null }
-            ovWireless?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(wirelessChargeOn = v) else ovWireless = null }
-            ovFrunkOpen?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(frunkOpen = v) else ovFrunkOpen = null }
-            ovTrunkOpen?.let { (v, ts) -> if (now - ts < WRITE_COOLDOWN_MS) out = out.copy(trunkOpen = v) else ovTrunkOpen = null }
+            ovEvdtMode?.let { (v, ts) -> if (s.driveModeRaw == v || now - ts >= WRITE_COOLDOWN_MS) ovEvdtMode = null else out = out.copy(driveModeRaw = v) }
+            ovAcOn?.let { (v, ts) -> if (s.acOn == v || now - ts >= WRITE_COOLDOWN_MS) ovAcOn = null else out = out.copy(acOn = v) }
+            ovAcCompOn?.let { (v, ts) -> if (s.hvacAcCompressorOn == v || now - ts >= WRITE_COOLDOWN_MS) ovAcCompOn = null else out = out.copy(hvacAcCompressorOn = v) }
+            ovHvacTempC?.let { (v, ts) -> if (s.hvacTempC == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacTempC = null else out = out.copy(hvacTempC = v) }
+            ovHvacTemp?.let { (v, ts) -> if (s.hvacTempRaw == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacTemp = null else out = out.copy(hvacTempRaw = v) }
+            ovHvacFan?.let { (v, ts) -> if (s.hvacFanSpeed == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacFan = null else out = out.copy(hvacFanSpeed = v) }
+            ovHvacDir?.let { (v, ts) -> if (s.hvacWindDir == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacDir = null else out = out.copy(hvacWindDir = v) }
+            ovHvacDefFront?.let { (v, ts) -> if (s.hvacDefrostFront == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacDefFront = null else out = out.copy(hvacDefrostFront = v) }
+            ovHvacDefRear?.let { (v, ts) -> if (s.hvacDefrostRear == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacDefRear = null else out = out.copy(hvacDefrostRear = v) }
+            ovHvacRecirc?.let { (v, ts) -> if (s.hvacRecircOn == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacRecirc = null else out = out.copy(hvacRecircOn = v) }
+            ovHvacMaxCool?.let { (v, ts) -> if (s.hvacMaxCoolOn == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacMaxCool = null else out = out.copy(hvacMaxCoolOn = v) }
+            ovHvacQuickHeat?.let { (v, ts) -> if (s.hvacQuickHeatOn == v || now - ts >= WRITE_COOLDOWN_MS) ovHvacQuickHeat = null else out = out.copy(hvacQuickHeatOn = v) }
+            ovAeb?.let { (v, ts) -> if (s.aebOn == v || now - ts >= WRITE_COOLDOWN_MS) ovAeb = null else out = out.copy(aebOn = v) }
+            ovHdc?.let { (v, ts) -> if (s.hdcOn == v || now - ts >= WRITE_COOLDOWN_MS) ovHdc = null else out = out.copy(hdcOn = v) }
+            ovEsc?.let { (v, ts) -> if (s.escOn == v || now - ts >= WRITE_COOLDOWN_MS) ovEsc = null else out = out.copy(escOn = v) }
+            ovAutoHold?.let { (v, ts) -> if (s.autoHoldOn == v || now - ts >= WRITE_COOLDOWN_MS) ovAutoHold = null else out = out.copy(autoHoldOn = v) }
+            ovWireless?.let { (v, ts) -> if (s.wirelessChargeOn == v || now - ts >= WRITE_COOLDOWN_MS) ovWireless = null else out = out.copy(wirelessChargeOn = v) }
+            ovFrunkOpen?.let { (v, ts) -> if (s.frunkOpen == v || now - ts >= WRITE_COOLDOWN_MS) ovFrunkOpen = null else out = out.copy(frunkOpen = v) }
+            ovTrunkOpen?.let { (v, ts) -> if (s.trunkOpen == v || now - ts >= WRITE_COOLDOWN_MS) ovTrunkOpen = null else out = out.copy(trunkOpen = v) }
             // Vidros elétricos demoram ~5–7 s para abrir/fechar completamente; segura override por 8 s.
-            ovWindowOpen?.let { (v, ts) -> if (now - ts < 8_000L) out = out.copy(anyWindowOpen = v) else ovWindowOpen = null }
+            ovWindowOpen?.let { (v, ts) -> if (s.anyWindowOpen == v || now - ts >= 8_000L) ovWindowOpen = null else out = out.copy(anyWindowOpen = v) }
         }
         return out
     }
@@ -763,13 +1082,15 @@ object CarRepository {
     private var dRegen = P.REGEN_CMD_HIGH
     private var dEvdtMode = P.EVDT_CMD_DYNAMIC
     private var dAcOn = true
+    private var dAcCompOn = true
     private var dHvacTempRaw = 6 // Frio 5 (20°C)
     private var dHvacFan = 4
     private var dHvacDir = 0
+    private var dHvacDefFront = false
     private var dHvacDefRear = false
-    private var dHvacAuto = false
     private var dHvacRecirc = true
     private var dHvacMaxCool = false
+    private var dHvacQuickHeat = false
     private var dFrunkOpen = false
     private var dTrunkOpen = false
     private var dAeb = true
@@ -787,14 +1108,16 @@ object CarRepository {
         ignitionState = 2,
         battery12vV = 13.8f,
         acOn = dAcOn,
+        hvacAcCompressorOn = dAcCompOn,
         hvacTempC = 17f + dHvacTempRaw * 0.5f,
         hvacTempRaw = dHvacTempRaw,
         hvacFanSpeed = dHvacFan,
         hvacWindDir = dHvacDir,
+        hvacDefrostFront = dHvacDefFront,
         hvacDefrostRear = dHvacDefRear,
-        hvacAutoOn = dHvacAuto,
         hvacRecircOn = dHvacRecirc,
         hvacMaxCoolOn = dHvacMaxCool,
+        hvacQuickHeatOn = dHvacQuickHeat,
         frunkOpen = dFrunkOpen,
         trunkOpen = dTrunkOpen,
         anyDoorOpen = dFrunkOpen || dTrunkOpen,
@@ -804,6 +1127,7 @@ object CarRepository {
         escOn = dEsc,
         autoHoldOn = dAutoHold,
         wirelessChargeOn = dWireless,
+        roadInclinePct = 1.8f,
     )
 
     private fun demo(t: Int): CarState {

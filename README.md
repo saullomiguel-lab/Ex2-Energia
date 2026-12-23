@@ -9,7 +9,8 @@
 
 ## Download Latest APK
 
-- **Car APK (`carRelease`, signed with AOSP `test-keys`):** [`releases/Ex2-Energia-v1.0.1-car.apk`](releases/Ex2-Energia-v1.0.1-car.apk) *(v1.0.1 — Android 9 / API 28, single `classes.dex`, 5.7 MB)*
+- **Car APK (`carRelease`, signed with AOSP `test-keys`, isolated UID):** [`releases/Ex2-Energia-v1.2.0-car.apk`](releases/Ex2-Energia-v1.2.0-car.apk) *(v1.2.0 — Android 9 / API 28, single `classes.dex`, ~5.9 MB)*
+- **In-App Updates:** Energia EX2 checks GitHub Releases automatically and offers 1-tap download & installation directly on the head unit.
 
 ---
 
@@ -51,18 +52,26 @@
 
 ## Features
 
-### 1. Customizable Home Dashboard (Optional Launcher)
-- **3 Configurable Layouts** selectable directly from the settings gear:
-  - **Layout A (`4 Tiles Clean`):** Left swaps Media ↔ Driving/Shortcuts; Right swaps Climate ↔ Energia EX2.
-  - **Layout B (`3 Columns Cockpit`):** Media, Climate (center), and Energia EX2 (right) visible side by side.
-  - **Layout C (`Wide Right Stage`):** Fixed Media on the left and a widescreen swipeable stage on the right away from the steering wheel.
+### 1. Modular Drag-and-Drop Home Dashboard (Optional Launcher)
+- **Visual Modular Layout Builder (`Settings → Edit layout`):**
+  - **6 Structural Skeletons:** 3 Classic layouts (**A** `4 Blocks`, **B** `3 Columns`, **C** `Wide Stage`) + 3 Native Embedded CarPlay / Android Auto layouts (**D** `Cockpit CP`, **E** `CP + 3 Cards`, **F** `CP Max`).
+  - **10 Draggable Modules:** *Climate / Live Charge, Media & Apps, Drive / Regen / 12V / Volume, Vehicle Shortcuts, Weather & GPS, Road Incline & GPS Compass, Battery Cost Slices, Recent Consumption, Charge History, Usage Calendar*.
+  - **Full Repositioning:** Drag individual modules into any slot, stack multiple swipeable pages inside the same slot, swap whole multi-page cards by dragging their `⠿` header, and freely drag the **EX2 Vehicle** and **CarPlay / Android Auto** cards (or use `⇄ Sides` / `⇅ Top/Bottom`) to flip Left ↔ Right or Top ↔ Bottom. Editing completes once all slots are filled.
+  - **Constraint-Driven Adaptive Cards (`BoxWithConstraints`):** Every module inspects its exact width & height in `dp` and restructures cleanly without clipped text — including horizontal 3-card strips on wide-short slots and a **Weekly Strip Calendar** with `< Month >` navigation on compact slots.
+- **Native Embedded Apple CarPlay & Android Auto (15:7 · 60 FPS):**
+  - Layouts `D`, `E`, and `F` embed the live CarPlay / Android Auto projection directly inside the dashboard via `TextureView` + native `IExFeatureManager` Binder bridge (`1920×896` exact `15:7` aspect ratio, synchronous touch forwarding, zero-reconnect `movableContentOf` switching, and 1-tap `⤢ Fullscreen` toggle).
+  - When disconnected, shows a clean "Awaiting connection" card with Weather, Battery Value, Cost/km, and direct launch buttons.
+- **Clean Mode (Eye Toggle — Zero Visual Clutter):**
+  - Available on every layout: collapses secondary cards into calm monochrome glance tiles while preserving **Gear, Speed, Panel Range, Real Range (City & Highway), and Battery Bar** on the main vehicle card. Tap any collapsed card to reveal it temporarily for a configurable duration (`5s / 8s / 12s / 15s`).
 - **Native Bars Preserved:** Optional `.Home` launcher alias replaces only the home canvas while keeping Flyme Auto's native top status bar (`72 px`) and bottom dock (`112 px`) intact.
 - **Trim & Color Photorealistic Car Visuals:** Supports both **EX2 Pro** and **EX2 Max** across all 4 factory colors (*Green, White, Silver, Gray*), plus quick buttons for **Frunk**, **Trunk**, and **Door Open** status.
-- **Smart Climate Control (HVAC):** Translucent cabin view, split **Cold (`17–24°C`, 8 steps)** and **Hot (`25–32°C`, 8 steps)** selector, 8-step fan speed, airflow modes (*Face, Face+Feet, Feet, Defrost+Feet*), rear defroster, AUTO, internal/external recirculation, Max A/C, and quick jump to the native Climate app.
+- **Smart Climate Control (HVAC):** Translucent cabin view, split **Cold (`17–24°C`, 8 steps)** and **Hot (`25–32°C`, 8 steps)** selector, 8-step fan speed, native Geely button layout (*Face, Feet, Windshield, Recirculation, Power, A/C, Front/Rear Defrost, Quick Cool, Quick Heat*), and 1-tap jump to the native Climate app.
 - **Automatic Live Charging View:** When the charger is plugged in, the Climate slot automatically transforms into a live AC/DC charging dashboard with power curve (`start% → 100%`), live cost counter, charging station selector, charge limit control, and Stop Charging button (with 1-tap toggle back to Climate).
-- **Media, Volume & Apps:** CarAudioManager volume control, active media session metadata & playback controls, FM Radio shortcut, Apple CarPlay & Android Auto launchers.
+- **Road Incline & GPS Compass:** Live CAN road slope gauge (`ESC_RoadInclnRoadIncln`) paired with GPS heading compass.
+- **Media, Volume & Apps:** CarAudioManager volume control, active media session metadata & playback controls, FM Radio shortcut, and smart Apple CarPlay / Android Auto connection tile.
 - **Weather & GPS:** Live city/neighborhood reverse geocoding + free [Open-Meteo](https://open-meteo.com/) forecast alongside the car's real exterior temperature sensor (`AC_AMBIENT_TEMP`).
-- **Vehicle Shortcuts & Auto-Restore:** Drive mode (*Eco / Comfort / Sport*), Regeneration (*Low / Medium / High*), 12V auxiliary battery monitor, Windows open/close, Camera 360°, Auto Hold, AEB, HDC, ESC, Wireless Charger, Screen Off (true hardware backlight toggle), and optional **Auto-Restore on Ignition**.
+- **Vehicle Shortcuts & Bidirectional Sync:** Drive mode (*Eco / Comfort / Sport*) and Regeneration (*Low / Medium / High*) sync both actively and passively with external car changes; 12V auxiliary battery monitor, Windows open/close, Camera 360°, Auto Hold, AEB, HDC, ESC, Wireless Charger, Screen Off (true hardware backlight toggle), and optional **Auto-Restore on Ignition**.
+- **Built-in GitHub Auto-Updater:** Checks GitHub Releases automatically, displays an update notification popup, and installs new releases directly from the About screen.
 
 ### 2. Energy & Battery Analytics
 - **Real Range Calculator (`RangeModel`):** Physics-based model calibrated for the Geely EX2 (`39.4 kWh` usable LFP pack vs. `4.1 km/%` cluster rating) factoring speed, outside temperature, A/C load, passengers, luggage, terrain, rain, arrival reserve, cluster-to-real converter, and speed recommendation ("Will I make it?").
@@ -77,12 +86,12 @@
 
 ```text
 app/src/
-├── car/AndroidManifest.xml          # Adds android:sharedUserId="android.uid.system" for VHAL access
+├── car/AndroidManifest.xml          # Car flavor manifest (isolated UID; signed with AOSP platform key)
 └── main/
     ├── AndroidManifest.xml          # Permissions, MainActivity, optional .Home alias, RecorderService, BootReceiver
     ├── assets/
     │   ├── roadcastd                # ARM64 CAN bus daemon pushed & supervised on /data/local/tmp/roadcastd
-    │   └── i18n/{en,es,fr,ru,ar,th,vi,id,zh}.json   # 831-key localization tables
+    │   └── i18n/{en,es,fr,ru,ar,th,vi,id,zh}.json   # 990+ key localization tables across 10 languages
     ├── res/
     │   ├── font/geely_bold.ttf      # Geely headline/numeric typeface + Inter secondary UI font
     │   └── drawable-nodpi/          # EX2 Pro/Max trim & color renders + cabin HVAC backdrops
@@ -96,32 +105,37 @@ app/src/
         │   ├── RoadcastManager.kt   # Pure-Kotlin @roadcast v3 socket client + 1 Hz CAN signal decoder
         │   ├── LocalAdbShell.kt     # Minimal pure-Kotlin ADB client talking to 127.0.0.1:5555
         │   ├── DashSystemController.kt # CarAudioManager, MediaSession, app intents, .Home alias, backlight sysfs
+        │   ├── EmbeddedProjectionHost.kt # Native CarPlay/AA TextureView 15:7 Binder bridge & sync touch forwarding
         │   └── VhalDiscovery.kt     # Built-in hidden diagnostic VHAL property scanner
         ├── data/
         │   ├── Db.kt                # SQLite schema (trips, charges, charge_samples, stations, settings)
         │   ├── Recorder.kt          # Trip/charge state machine, CAN energy integration, auto charge-limit stop
         │   ├── RecorderService.kt   # Foreground service + BootReceiver
         │   ├── ChargeSlices.kt      # FIFO battery energy cost accounting engine
-        │   ├── WeatherLocationManager.kt # GPS/Network + Open-Meteo + BigDataCloud reverse geocoding
+        │   ├── WeatherLocationManager.kt # GPS/Network + Open-Meteo + BigDataCloud reverse geocoding + GPS compass
+        │   ├── AppUpdater.kt        # GitHub Releases checker, APK downloader & PackageInstaller/ADB updater
         │   ├── DiagLogger.kt        # Deduplicated rotating diagnostic JSONL logger
         │   ├── FieldTracker.kt      # Signal health & mapping verifier
         │   └── UsbBackup.kt         # Export logs + energia_ex2.db to USB flash drive or Downloads
         ├── model/
         │   └── RangeModel.kt        # Physics-based EV consumption & arrival SOC predictor
         └── ui/
-            ├── App.kt               # 3-column shell, navigation & live range header
+            ├── App.kt               # 3-column shell, navigation, update popup & live range header
             ├── I18n.kt              # Zero-bloat exact + regex template translation engine
             ├── Kit.kt               # Shared UI components, custom Compose LineChart & 3D cylinder Wheel picker
             ├── Theme.kt             # Light & Dark color palettes
             ├── Tips.kt              # Contextual info tooltips
             └── screens/
-                ├── DashScreen.kt    # 3-layout Home Dash, 60 FPS HorizontalPager cards, HVAC & Live Charge
+                ├── DashScreen.kt    # Modular 6-skeleton Home Dash, adaptive SlotMetrics cards, Clean Mode & HVAC
+                ├── DashLayoutConfig.kt # 10-module catalog, 6 skeletons & JSON persistence (with flip/mirror flags)
+                ├── DashLayoutEditor.kt # Full-screen drag-and-drop visual Layout Builder
+                ├── DashExtendedComponents.kt # ZenRevealCard, EmbeddedProjectionCard, Incline & Compass card
                 ├── TripsScreen.kt   # Consumption curve, trip log & diagnostics
                 ├── EnergyScreen.kt  # Donut breakdown, efficiency, 7-day timeline & range drop
                 ├── CalendarScreen.kt# Monthly heatmap, multi-day/week Σ selector & pace forecast
                 ├── CalcScreen.kt    # Interactive Real Range Calculator & Cluster Converter
                 ├── ChargeScreens.kt # Charge limit, periodic 100% LFP calibration, V2L, stations & history
-                ├── OtherScreens.kt  # Live Trip, Live Charge, Maintenance VHAL inspector & About screen
+                ├── OtherScreens.kt  # Live Trip, Live Charge, Maintenance VHAL inspector, Updater & About screen
                 └── DiagLogsScreen.kt# Hidden diagnostics & USB backup screen (5 taps on km or 3 taps on version)
 ```
 
@@ -274,7 +288,7 @@ Used by [`DashSystemController.kt`](app/src/main/kotlin/com/energiaex2/app/car/D
 
 If you fork or modify this project for the Geely EX2 (`IHU629G`, Android 9 / API 28), keep these critical constraints in mind:
 
-1. **Platform Signing (`test-keys`):** The EX2 head unit runs AOSP `test-keys`. Signing the `car` flavor with [`keys/platform.jks`](keys/platform.jks) (`android` / `platform`) and `android:sharedUserId="android.uid.system"` grants full VHAL `signature|privileged` access via a normal `/data/app` install.
+1. **Platform Signing (`test-keys`, Isolated UID):** The EX2 head unit runs AOSP `test-keys`. Signing the `car` flavor with [`keys/platform.jks`](keys/platform.jks) (`android` / `platform`) grants full `signature|privileged` VHAL and system Binder permissions via a normal `/data/app` install **without** requiring `sharedUserId="android.uid.system"`. *(Note: Users upgrading from v1.0.x `android.uid.system` installs should back up `energia_ex2.db` before reinstalling under the isolated UID.)*
 2. **Single `classes.dex`:** Always build `carRelease` with `isMinifyEnabled = true` and `isShrinkResources = true` so R8 produces a single `classes.dex` (`~2.5 MB`).
 3. **Never Register `MY_PACKAGE_REPLACED`:** On Android 9 with system installers that run `dex2oat` (`compiler-filter=speed`) immediately after updating, launching the app on `MY_PACKAGE_REPLACED` causes concurrent `dex2oat` contention on `base.odex` (`SIGBUS`). Only register `BOOT_COMPLETED`.
 4. **Disable `ProfileInstaller`:** `androidx.profileinstaller` is explicitly removed in [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) because SELinux blocks `flock` for `system_app` ART profile writes on Android 9.

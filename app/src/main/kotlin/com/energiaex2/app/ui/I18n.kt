@@ -279,6 +279,23 @@ object I18n {
         RX_ROADCAST_CONN.matchEntire(s)?.let { return tpl(m, "@roadcastConn", it.groupValues[1], it.groupValues[2]) }
         RX_AUTO_LANG.matchEntire(s)?.let { return tpl(m, "@autoLang", it.groupValues[1]) }
         RX_NOW_USES.matchEntire(s)?.let { return tpl(m, "@nowUses", it.groupValues[1], it.groupValues[2], it.groupValues[3], it.groupValues[4]) }
+        RX_UPD_INSTALLED_TO_NEW.matchEntire(s)?.let { return tpl(m, "@updInstalledToNew", it.groupValues[1], it.groupValues[2]) }
+        RX_UPD_INSTALLED.matchEntire(s)?.let { return tpl(m, "@updInstalled", it.groupValues[1]) }
+        RX_UPD_NEW_AVAIL.matchEntire(s)?.let { return tpl(m, "@updNewAvailable", it.groupValues[1]) }
+        RX_UPD_NEW_AVAIL_COLON.matchEntire(s)?.let { return tpl(m, "@updNewAvailColon", it.groupValues[1]) }
+        RX_UPD_NEW_PILL.matchEntire(s)?.let { return tpl(m, "@updNewPill", it.groupValues[1]) }
+        RX_UPD_DL_VER.matchEntire(s)?.let { return tpl(m, "@updDownloadingVer", it.groupValues[1]) }
+        RX_UPD_INST_VER.matchEntire(s)?.let { return tpl(m, "@updInstallingVer", it.groupValues[1]) }
+        RX_UPD_INST_FAIL.matchEntire(s)?.let { return tpl(m, "@updInstallFail", it.groupValues[1]) }
+        RX_UPD_VER_TITLE.matchEntire(s)?.let { return tpl(m, "@updVerTitle", it.groupValues[1]) }
+        RX_UPHILL_PCT.matchEntire(s)?.let { return tpl(m, "@uphillPct", it.groupValues[1]) }
+        RX_DOWNHILL_PCT.matchEntire(s)?.let { return tpl(m, "@downhillPct", it.groupValues[1]) }
+        RX_FLAT_PCT.matchEntire(s)?.let { return tpl(m, "@flatPct", it.groupValues[1]) }
+        RX_GPS_HEADING.matchEntire(s)?.let { return tpl(m, "@gpsHeading", it.groupValues[1]) }
+        RX_MISSING_SLOTS.matchEntire(s)?.let { return tpl(m, "@missingSlots", it.groupValues[1]) }
+        RX_ACTIVE_MODS.matchEntire(s)?.let { return tpl(m, "@activeMods", it.groupValues[1]) }
+        RX_DAY_NUM.matchEntire(s)?.let { return tpl(m, "@dayNum", it.groupValues[1]) }
+        RX_LAST30_SHORT.matchEntire(s)?.let { return tpl(m, "@last30Short", it.groupValues[1]) }
         return null
     }
 
@@ -389,4 +406,21 @@ object I18n {
     private val RX_ROADCAST_CONN = Regex("^conectado \\((\\d+) Hz · (.+) sinais\\)$")
     private val RX_AUTO_LANG = Regex("^Automático \\((.+)\\)$")
     private val RX_NOW_USES = Regex("^\"Agora\" usa (.+) kWh/100 km\\. Cidade (.+), 100 km/h (.+), 120 km/h (.+)\\.$")
+    private val RX_UPD_INSTALLED_TO_NEW = Regex("^Versão instalada: v(.+) → Nova versão: v(.+)$")
+    private val RX_UPD_INSTALLED = Regex("^Versão instalada: v(.+)$")
+    private val RX_UPD_NEW_AVAIL = Regex("^Nova versão v(.+) disponível$")
+    private val RX_UPD_NEW_AVAIL_COLON = Regex("^Nova versão disponível: v(.+)$")
+    private val RX_UPD_NEW_PILL = Regex("^Nova: v(.+)$")
+    private val RX_UPD_DL_VER = Regex("^Baixando a versão (.+)…$")
+    private val RX_UPD_INST_VER = Regex("^Instalando a versão (.+)…$")
+    private val RX_UPD_INST_FAIL = Regex("^Não deu para instalar \\((.+)\\)$")
+    private val RX_UPD_VER_TITLE = Regex("^Versão (.+)$")
+    private val RX_UPHILL_PCT = Regex("^Subida · \\+(.+)%$")
+    private val RX_DOWNHILL_PCT = Regex("^Descida · (.+)%$")
+    private val RX_FLAT_PCT = Regex("^Plano · (.+)%$")
+    private val RX_GPS_HEADING = Regex("^Rumo GPS · (.+)$")
+    private val RX_MISSING_SLOTS = Regex("^Faltam (\\d+)$")
+    private val RX_ACTIVE_MODS = Regex("^(\\d+) módulos ativos$")
+    private val RX_DAY_NUM = Regex("^Dia (\\d+)$")
+    private val RX_LAST30_SHORT = Regex("^30d: (.+) kWh$")
 }

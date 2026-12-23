@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import com.energiaex2.app.car.DashSystemController
+import com.energiaex2.app.data.AppUpdater
 import com.energiaex2.app.data.Db
 import com.energiaex2.app.data.DiagLogger
 import com.energiaex2.app.data.RecorderService
@@ -93,12 +94,32 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Inicia os serviços de gravação, áudio/mídia e clima após o primeiro frame para abrir instantaneamente.
+        // Inicia os serviços de gravação, áudio/mídia, clima e atualizações após o primeiro frame para abrir instantaneamente.
         window.decorView.post {
             runCatching { RecorderService.ensure(this@MainActivity) }
             runCatching { DashSystemController.start(this@MainActivity) }
             runCatching { WeatherLocationManager.start(this@MainActivity) }
+            runCatching { AppUpdater.start(this@MainActivity) }
+            ensureAotSpeedCompile(db)
         }
+    }
+
+    /**
+     * Garante compilação nativa ARM64 (dex2oat -m speed) uma única vez após instalar ou atualizar
+     * o APK, para transições de cards a 60 FPS em qualquer EX2 sem precisar rodar comandos manuais.
+     */
+    private fun ensureAotSpeedCompile(db: Db) {
+        if (BuildConfig.DEMO) return
+        val curVc = BuildConfig.VERSION_CODE.toString()
+        if (db.setting("aot_compiled_vc") == curVc) return
+        Thread({
+            runCatching {
+                Thread.sleep(6_000L)
+                val proc = Runtime.getRuntime().exec(arrayOf("cmd", "package", "compile", "-m", "speed", packageName))
+                val code = proc.waitFor()
+                if (code == 0) db.setSetting("aot_compiled_vc", curVc)
+            }
+        }, "aot-compile").apply { isDaemon = true; start() }
     }
 
     override fun onResume() {

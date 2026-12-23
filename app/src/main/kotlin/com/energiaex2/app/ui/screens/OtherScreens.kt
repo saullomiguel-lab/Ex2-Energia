@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,11 +40,17 @@ import com.energiaex2.app.car.CarState
 import com.energiaex2.app.car.DemoScenario
 import com.energiaex2.app.car.Plug
 import com.energiaex2.app.car.Source
+import com.energiaex2.app.data.AppRelease
+import com.energiaex2.app.data.AppUpdater
 import com.energiaex2.app.data.ChargeSlices
 import com.energiaex2.app.data.Energy
 import com.energiaex2.app.data.Recorder
+import com.energiaex2.app.data.UpdateUiState
 import com.energiaex2.app.ui.Act
+import com.energiaex2.app.ui.AppDialog
 import com.energiaex2.app.ui.AppState
+import com.energiaex2.app.ui.Meter
+import com.energiaex2.app.ui.Tog
 import com.energiaex2.app.ui.Card
 import com.energiaex2.app.ui.GeelyFont
 import com.energiaex2.app.ui.Ghost
@@ -605,7 +613,207 @@ fun AboutScreen(state: AppState) {
         )
 
         Spacer(Modifier.height(18.dp))
+        val upd by AppUpdater.state.collectAsState()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(T.c.card2)
+                .border(1.dp, if (upd.hasUpdate) T.c.batt.copy(alpha = 0.5f) else T.c.line, RoundedCornerShape(12.dp))
+                .clickable { state.go(View.Updates) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Txt("Atualizações pelo GitHub", 14.5.sp, FontWeight.SemiBold)
+                Muted(
+                    if (upd.hasUpdate && upd.latest != null) "Nova versão v${upd.latest!!.version} disponível"
+                    else "Verificar e instalar atualizações do Energia EX2",
+                    12.5.sp,
+                )
+            }
+            if (upd.hasUpdate && upd.latest != null) {
+                Pill("v${upd.latest!!.version}", PillKind.LIVE)
+            } else {
+                Txt("›", 20.sp, FontWeight.Bold, T.c.blue)
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
         Muted("Este é um projeto independente, sem vínculo com a Geely.", 13.5.sp)
+    }
+}
+
+// ============================================================================
+// Tela de Atualizações pelo GitHub + Popup de Notificação
+// ============================================================================
+
+@Composable
+fun UpdatesScreen(state: AppState) {
+    val ctx = LocalContext.current
+    val upd by AppUpdater.state.collectAsState()
+    val rel = upd.latest
+
+    Sub("Atualizações", onBack = { state.go(View.About) })
+
+    Card(padding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Txt("Energia EX2", 20.sp, FontWeight.Bold, family = GeelyFont)
+                Muted("Versão instalada: v${BuildConfig.VERSION_NAME}", 13.5.sp)
+            }
+            Pill(
+                if (upd.hasUpdate && rel != null) "Nova: v${rel.version}" else "Atualizado",
+                if (upd.hasUpdate) PillKind.LIVE else PillKind.BLUE,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(T.c.card2)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Txt("Verificar atualizações automaticamente", 14.sp, FontWeight.SemiBold)
+                Muted("Avisa com um popup quando sair versão nova no GitHub.", 12.sp)
+            }
+            Tog(on = upd.autoCheck, onChange = { AppUpdater.setAutoCheck(ctx, it) })
+        }
+
+        if (upd.statusText.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Txt(upd.statusText, 13.5.sp, FontWeight.Medium, T.c.ink)
+        }
+        if (upd.errorText != null) {
+            Spacer(Modifier.height(8.dp))
+            Txt(upd.errorText!!, 13.sp, FontWeight.SemiBold, T.c.miss)
+        }
+        if (upd.downloading || upd.installing) {
+            Spacer(Modifier.height(10.dp))
+            Meter((upd.progress * 100f).coerceIn(0f, 100f), color = T.c.batt)
+            Spacer(Modifier.height(4.dp))
+            Muted("${(upd.progress * 100).toInt()}%", 12.sp)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Ghost(
+                text = if (upd.checking) "Verificando…" else "Buscar atualização",
+                enabled = !upd.busy,
+                modifier = Modifier.weight(1f),
+                onClick = { AppUpdater.check(ctx, manual = true) },
+            )
+            if (rel != null && upd.hasUpdate) {
+                Act(
+                    text = if (upd.downloading) "Baixando…" else if (upd.installing) "Instalando…" else "Baixar e instalar",
+                    pri = true,
+                    enabled = !upd.busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = { AppUpdater.downloadAndInstall(ctx, rel) },
+                )
+            }
+        }
+    }
+
+    if (rel != null) {
+        Card(padding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Txt(rel.title.ifBlank { "Versão ${rel.version}" }, 16.sp, FontWeight.Bold, family = GeelyFont)
+                if (rel.sizeBytes > 0L) {
+                    val mb = rel.sizeBytes / (1024.0 * 1024.0)
+                    Muted(String.format("%.1f MB", mb), 12.5.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Txt(
+                rel.notes.ifBlank { "Melhorias gerais de desempenho e estabilidade." },
+                13.5.sp,
+                color = T.c.ink,
+                lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            Muted("github.com/saullomiguel-lab/Ex2-Energia", 12.sp)
+        }
+    }
+}
+
+@Composable
+fun UpdateNoticeDialog(
+    state: AppState,
+    upd: UpdateUiState,
+    release: AppRelease,
+) {
+    val ctx = LocalContext.current
+    AppDialog(onDismissRequest = { if (!upd.downloading && !upd.installing) AppUpdater.dismissPopup(ctx) }) {
+        Column(
+            Modifier
+                .width(480.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(T.c.card)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Txt("Nova atualização disponível", 17.sp, FontWeight.Bold, family = GeelyFont)
+                Pill("v${release.version}", PillKind.LIVE)
+            }
+            Muted(
+                "Versão instalada: v${BuildConfig.VERSION_NAME} → Nova versão: v${release.version}",
+                13.sp,
+            )
+            if (release.notes.isNotBlank()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(T.c.card2)
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                ) {
+                    Txt(release.notes, 13.sp, color = T.c.ink, lineHeight = 18.sp)
+                }
+            }
+            if (upd.downloading || upd.installing) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Txt(upd.statusText, 13.sp, FontWeight.Medium)
+                    Meter((upd.progress * 100f).coerceIn(0f, 100f), color = T.c.batt)
+                }
+            }
+            if (upd.errorText != null) {
+                Txt(upd.errorText, 12.5.sp, FontWeight.SemiBold, T.c.miss)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Ghost(
+                    text = "Agora não",
+                    enabled = !upd.downloading && !upd.installing,
+                    modifier = Modifier.weight(1f),
+                    onClick = { AppUpdater.dismissPopup(ctx) },
+                )
+                Ghost(
+                    text = "Ver detalhes",
+                    enabled = !upd.downloading && !upd.installing,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        AppUpdater.dismissPopup(ctx)
+                        state.go(View.Updates)
+                    },
+                )
+                Act(
+                    text = if (upd.downloading) "Baixando…" else if (upd.installing) "Instalando…" else "Atualizar",
+                    pri = true,
+                    enabled = !upd.busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = { AppUpdater.downloadAndInstall(ctx, release) },
+                )
+            }
+        }
     }
 }
 
