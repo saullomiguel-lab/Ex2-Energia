@@ -761,7 +761,7 @@ fun UpdateNoticeDialog(
     AppDialog(onDismissRequest = { if (!upd.downloading && !upd.installing) AppUpdater.dismissPopup(ctx) }) {
         Column(
             Modifier
-                .width(500.dp)
+                .width(560.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(T.c.card)
                 .padding(20.dp),

@@ -1,5 +1,6 @@
 package com.energiaex2.app.data
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,8 +9,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.util.Log
 import com.energiaex2.app.BuildConfig
+import com.energiaex2.app.MainActivity
+import com.energiaex2.app.car.LocalAdbShell
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -267,6 +271,17 @@ object AppUpdater {
                 progress = 1f,
                 statusText = "Instalando a versão ${release.version}…",
             )
+            // Caminho 1 (preferencial na central EX2): ADB local root instala com -r,
+            // compila ART AOT (speed = 60 FPS) e reabre o Energia EX2 automaticamente!
+            val launchedAdb = tryAdbSelfUpdate(apkFile.absolutePath)
+            if (launchedAdb) {
+                _state.value = _state.value.copy(
+                    statusText = "Instalando e otimizando… o app vai reabrir sozinho.",
+                )
+                return@launch
+            }
+            // Caminho 2 (central sem ADB local): agenda reabertura segura e usa PackageInstaller silencioso
+            schedulePostUpdateRelaunch(app)
             val committed = installViaPackageInstaller(app, apkFile)
             if (!committed) {
                 shellInstall(apkFile.absolutePath)
@@ -349,6 +364,42 @@ object AppUpdater {
             conn.disconnect()
         }
     }.getOrDefault(false)
+
+    /**
+     * Auto-atualização completa via adbd root local (127.0.0.1:5555):
+     * copia o APK para /data/local/tmp, dispara script desacoplado (setsid) que sobrevive
+     * ao encerramento do processo durante pm install -r, compila ART AOT (speed) para manter
+     * 60 FPS e reabre o Energia EX2 automaticamente após concluir.
+     */
+    private fun tryAdbSelfUpdate(apkPath: String): Boolean = runCatching {
+        val adb = LocalAdbShell()
+        val safePath = apkPath.replace("\"", "")
+        val tmpApk = "/data/local/tmp/ex2_ota.apk"
+        val logFile = "/data/local/tmp/ex2_ota.log"
+        val copyRes = adb.execute("cp \"$safePath\" $tmpApk && chmod 644 $tmpApk && test -s $tmpApk && echo COPIED")
+        if (!copyRes.contains("COPIED")) return false
+
+        val script = "sleep 1; " +
+            "pm install -r $tmpApk >$logFile 2>&1 && " +
+            "cmd package compile -m speed -f com.energiaex2.app >>$logFile 2>&1; " +
+            "rm -f $tmpApk; " +
+            "am start -n com.energiaex2.app/.MainActivity >>$logFile 2>&1"
+        val launchRes = adb.execute("setsid sh -c '$script' </dev/null >/dev/null 2>&1 & echo LAUNCHED")
+        launchRes.contains("LAUNCHED")
+    }.onFailure {
+        Log.w(TAG, "ADB self-update indisponível, usando PackageInstaller: ${it.message}")
+    }.getOrDefault(false)
+
+    private fun schedulePostUpdateRelaunch(ctx: Context) {
+        runCatching {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val launch = Intent(ctx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pi = PendingIntent.getActivity(ctx, 9021, launch, PendingIntent.FLAG_UPDATE_CURRENT)
+            am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 7_000L, pi)
+        }
+    }
 
     private fun installViaPackageInstaller(ctx: Context, apk: File): Boolean = runCatching {
         val pi = ctx.packageManager.packageInstaller
