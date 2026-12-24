@@ -3317,20 +3317,22 @@ private fun ClimateContent(
     val ctx = LocalContext.current
     val dark = T.c.dark
     val fan = (car.hvacFanSpeed ?: 0).coerceIn(0, 8)
-    val acOn = (car.acOn ?: (fan > 0)) && fan > 0
+    val acOn = car.acOn ?: (fan > 0)
     val acCompOn = car.hvacAcCompressorOn == true
     val tempC = (car.hvacTempC?.roundToInt() ?: car.hvacTempRaw?.let { 17 + (it / 2) } ?: 20).coerceIn(17, 32)
     val isHot = tempC >= 25
     val modeMin = if (isHot) 25 else 17
     val modeMax = if (isHot) 32 else 24
     val stepIdx = (tempC - modeMin).coerceIn(0, 7)
+    // Bitmask AOSP idêntico ao app nativo (1=Rosto, 2=Pés, 3=Rosto+Pés, 4=Para-brisa, 6=Pés+Para-brisa),
+    // exibido sempre sincronizado com o módulo de clima (mesmo com o ventilador em OFF).
     val windDir = car.hvacWindDir ?: 0
-    val blowFace = acOn && (windDir == 0 || windDir == 1)
-    val blowFeet = acOn && (windDir == 1 || windDir == 2 || windDir == 3)
-    val blowWindow = acOn && (windDir == 3 || windDir == 4)
+    val blowFace = windDir == 1 || windDir == 3 || windDir == 5 || windDir == 7
+    val blowFeet = windDir == 2 || windDir == 3 || windDir == 6 || windDir == 7
+    val blowWindow = windDir == 4 || windDir == 5 || windDir == 6 || windDir == 7
     val defFront = car.hvacDefrostFront == true
     val defRear = car.hvacDefrostRear == true
-    val recircIn = car.hvacRecircOn ?: true
+    val recircIn = car.hvacRecircOn == true
     val maxCool = car.hvacMaxCoolOn == true
     val quickHeat = car.hvacQuickHeatOn == true
 

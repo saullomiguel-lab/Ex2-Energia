@@ -81,21 +81,40 @@ object VehicleProps {
     const val REGEN_AUTO = 537003268
 
     // Bateria 12V, Ar-condicionado (HVAC) e corrente AC configurada (confirmados ao vivo no EX2)
+    // Os IDs AOSP abaixo passam automaticamente pelo IProperWrapper do CarPropertyManager do carro,
+    // garantindo 100% de sincronização em tempo real com o app nativo de climatização e a barra do sistema.
     const val BODY_BATTERY_U_BATT_INFO = 0x21408006     // int, décimos de Volt (ex: 137 = 13,7 V)
-    const val AC_POWER = 0x2140A625                     // int, R: 2=OFF, 1=ON | W: 1=toggle/ligar
+
+    // HVAC AOSP/ECARX oficiais (idênticos ao app de climatização nativo do carro)
+    const val HVAC_POWER_ON_AOSP = 354419984            // 0x15200510, bool, área 5: Liga/Desliga geral do ar
+    const val AREA_HVAC_POWER = 5
+    const val HVAC_AC_ON_AOSP = 354419973               // 0x15200505, bool, área 117: Compressor A/C
+    const val AREA_HVAC_ALL = 117
+    const val HVAC_FAN_SPEED_AOSP = 356517120           // 0x15400500, int, área 5: Ventilador 0..8
+    const val AREA_HVAC_FAN = 5
+    const val HVAC_FAN_DIRECTION_AOSP = 356517121       // 0x15400501, int, área 1: bitmask 1=Rosto, 2=Pés, 3=Rosto+Pés, 4=Vidro, 6=Pés+Vidro
+    const val AREA_HVAC_DRIVER = 1
+    const val HVAC_TEMPERATURE_SET_AOSP = 358614275     // 0x15600503, float, área 1: 17.0..32.0°C
+    const val HVAC_RECIRC_ON_AOSP = 354419976           // 0x15200508, bool, área 117: true=Interno, false=Externo
+    const val HVAC_MAX_DEFROST_ON = 354419975           // 0x15200507, bool, área 1: Desembaçador dianteiro
+    const val AREA_HVAC_MAX_DEFROST = 1
+    const val HVAC_ELECTRIC_DEFROSTER_ON_AOSP = 354419988 // 0x15200514, bool, área 2: Desembaçador traseiro
+    const val AREA_HVAC_REAR_DEFROST = 2
+    const val HVAC_MAX_AC_ON_AOSP = 354419974           // 0x15200506, bool, área 117: Refrigeração Rápida
+    const val LOGICAL_HVAC_RAPID_WARMING = 269750528    // IHvac.HVAC_FUNC_RAPID_WARMING (bool, área 117): Aquecimento Rápido
+
+    // IDs VHAL vendor diretos de fallback (confirmados ao vivo no EX2)
+    const val AC_POWER = 0x2140A625                     // int, R: 1=ON, 2=OFF
     const val ACON = 0x2140A626                         // int, fallback compressor A/C (1=ON, 2/0=OFF)
-    const val HVAC_TEMPERATURE_SET_AOSP = 0x15600503    // float (358614275), área 1: 17.0..32.0°C (propriedade padrão AOSP)
-    const val HVAC_TEMPERATURE_ADJUST = 0x25401036      // int, área 1: 0..30 (17.0..32.0°C em passos de 0.5, fallback)
+    const val HVAC_TEMPERATURE_ADJUST = 0x25401036      // int, área 1: 0..30 (17.0..32.0°C em passos de 0.5)
     const val HVAC_FAN_SPEED_ADJUST = 0x2140101F        // int, R/W: 0..8
     const val HVAC_FAN_DIRECTION = 0x21401020           // int, R/W: 0=rosto, 1=rosto+pés, 2=pés, 3=pés+vidro, 4=vidro
-    const val HVAC_AC_ON = 0x21401023                   // int, R/W: 1=ON, 0=OFF
-    const val HVAC_RECIRC_ON = 0x21401026               // int, R(area 0): 1=interno | W(area 117): 1=toggle
-    const val HVAC_DEFROSTER = 0x23401024               // int, área 1=dianteiro, área 2=traseiro (R: 1=ON, W: 1=toggle)
-    const val HVAC_MAX_DEFROST_ON = 0x15200507          // bool, área 75: desembaçador dianteiro máximo
-    const val AREA_HVAC_MAX_DEFROST = 75
-    const val HVAC_ELECTRIC_DEFROSTER_ON = 0x13200514   // bool, área 2: desembaçador elétrico traseiro
-    const val HVAC_MAX_AC_ON = 0x2140102F               // int, R/W: 1=Refrigeração Rápida
-    const val SETTINGS_HVAC_TOP_SPEED = "settings_global_hvac_top_speed_mode" // 0=off, 1=Refrig. Rápida, 2=Aquec. Rápido
+    const val HVAC_AC_ON = 0x21401023                   // int, R: 1=ON, 2=OFF
+    const val HVAC_RECIRC_ON = 0x21401026               // int, R(area 0): 1=interno, 0=externo
+    const val HVAC_DEFROSTER = 0x23401024               // int, área 1=dianteiro (1=ON,2=OFF), área 2=traseiro (1=ON,0=OFF)
+    const val HVAC_ELECTRIC_DEFROSTER_ON = 0x13200514   // bool, área 2: fallback desembaçador traseiro
+    const val HVAC_MAX_AC_ON = 0x2140102F               // int, R: 1=ON, 2=OFF (Refrigeração Rápida)
+    const val MAX_HEAT_KEY_STATE = 0x2140A6FA           // int, R: 1=ON, 2=OFF (Aquecimento Rápido)
     const val CHARGING_AC_CURRENT_VAL = 0x2140A6D8      // int, corrente AC configurada (5..32 A)
 
     // Portas, Frunk, Porta-malas e Vidros

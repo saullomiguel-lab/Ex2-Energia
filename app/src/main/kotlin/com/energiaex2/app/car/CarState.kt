@@ -63,7 +63,7 @@ data class CarState(
     val hvacTempRaw: Int? = null,
     /** Velocidade do ventilador (0..8). */
     val hvacFanSpeed: Int? = null,
-    /** Direção do vento (0=rosto, 1=rosto+pés, 2=pés, 3=vidro+pés, 4=vidro). */
+    /** Direção do vento (bitmask AOSP: 1=rosto, 2=pés, 3=rosto+pés, 4=vidro, 6=vidro+pés). */
     val hvacWindDir: Int? = null,
     val hvacDefrostFront: Boolean? = null,
     val hvacDefrostRear: Boolean? = null,

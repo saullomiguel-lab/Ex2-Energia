@@ -5,7 +5,6 @@ import android.car.hardware.CarPropertyValue
 import android.car.hardware.property.CarPropertyManager
 import android.content.Context
 import android.os.IBinder
-import android.provider.Settings
 import android.util.Log
 import com.energiaex2.app.car.VehicleProps as P
 import com.energiaex2.app.data.DiagLogger
@@ -52,26 +51,36 @@ class CarReader(context: Context) {
             }
             override fun onErrorEvent(propId: Int, zone: Int) {}
         }
-        val props = intArrayOf(
-            P.PHEV_DRV_MODE_SET,
-            P.PHEV_DRV_MODE,
-            P.AP_DRIVE_MODE_SET_STATUS,
-            P.ENERGY_REGEN_LEVEL,
-            P.REGENCY_LEVEL,
-            P.EVDT_MODE,
-            P.AC_POWER,
-            P.HVAC_AC_ON,
-            P.ACON,
-            P.HVAC_FAN_SPEED_ADJUST,
-            P.HVAC_FAN_DIRECTION,
-            P.HVAC_TEMPERATURE_SET_AOSP,
-            P.HVAC_TEMPERATURE_ADJUST,
-            P.HVAC_RECIRC_ON,
-            P.HVAC_DEFROSTER,
-            P.HVAC_MAX_DEFROST_ON,
-            P.HVAC_ELECTRIC_DEFROSTER_ON,
-            P.HVAC_MAX_AC_ON,
-        )
+        val rapidWarmPid = resolveLogicalPropertyId(P.LOGICAL_HVAC_RAPID_WARMING)
+        val props = buildList {
+            add(P.PHEV_DRV_MODE_SET)
+            add(P.PHEV_DRV_MODE)
+            add(P.AP_DRIVE_MODE_SET_STATUS)
+            add(P.ENERGY_REGEN_LEVEL)
+            add(P.REGENCY_LEVEL)
+            add(P.EVDT_MODE)
+            // IDs oficiais AOSP/ECARX do HVAC (idênticos ao app nativo de climatização)
+            add(P.HVAC_POWER_ON_AOSP)
+            add(P.HVAC_AC_ON_AOSP)
+            add(P.HVAC_FAN_SPEED_AOSP)
+            add(P.HVAC_FAN_DIRECTION_AOSP)
+            add(P.HVAC_TEMPERATURE_SET_AOSP)
+            add(P.HVAC_RECIRC_ON_AOSP)
+            add(P.HVAC_MAX_DEFROST_ON)
+            add(P.HVAC_ELECTRIC_DEFROSTER_ON_AOSP)
+            add(P.HVAC_MAX_AC_ON_AOSP)
+            if (rapidWarmPid != null) add(rapidWarmPid)
+            // Fallbacks vendor diretos
+            add(P.AC_POWER)
+            add(P.HVAC_AC_ON)
+            add(P.HVAC_FAN_SPEED_ADJUST)
+            add(P.HVAC_FAN_DIRECTION)
+            add(P.HVAC_TEMPERATURE_ADJUST)
+            add(P.HVAC_RECIRC_ON)
+            add(P.HVAC_DEFROSTER)
+            add(P.HVAC_MAX_AC_ON)
+            add(P.MAX_HEAT_KEY_STATE)
+        }
         for (pid in props) {
             runCatching { m.registerCallback(cb, pid, 0f) }
         }
@@ -137,33 +146,43 @@ class CarReader(context: Context) {
             v12Raw in 8..18 -> v12Raw.toFloat()
             else -> null
         }
-        val acPowerRaw = int(m, P.AC_POWER)
-        val acPower = when (acPowerRaw) {
-            1 -> true
-            2, 0 -> false
-            else -> bool(m, P.AC_POWER)
-        }
-        val acCompRaw = int(m, P.HVAC_AC_ON) ?: int(m, P.ACON)
-        val acCompOn = when (acCompRaw) {
-            1 -> true
-            0, 2 -> false
-            else -> bool(m, P.HVAC_AC_ON) ?: bool(m, P.ACON)
-        }
-        val hvacTempRaw = int(m, P.HVAC_TEMPERATURE_ADJUST, 1)?.takeIf { it in 0..30 }
-        val hvacTempC = float(m, P.HVAC_TEMPERATURE_SET_AOSP, 1)?.takeIf { it.isFinite() && it in 16f..33f }
-            ?: hvacTempRaw?.let { 17f + it * 0.5f }
-        val hvacFan = int(m, P.HVAC_FAN_SPEED_ADJUST)?.takeIf { it in 0..8 }
-        val hvacDir = int(m, P.HVAC_FAN_DIRECTION)?.takeIf { it in 0..4 }
-        val hvacDefFront = bool(m, P.HVAC_MAX_DEFROST_ON, P.AREA_HVAC_MAX_DEFROST)
+        // Leitura do HVAC usando os mesmos IDs/áreas oficiais AOSP/ECARX do app nativo de climatização
+        // (traduzidos automaticamente pelo IProperWrapper do CarPropertyManager do carro), com fallback vendor.
+        val acPower = strictBool(m, P.HVAC_POWER_ON_AOSP, P.AREA_HVAC_POWER)
+            ?: when (int(m, P.AC_POWER)) {
+                1 -> true
+                2, 0 -> false
+                else -> bool(m, P.AC_POWER)
+            }
+        val acCompOn = strictBool(m, P.HVAC_AC_ON_AOSP, P.AREA_HVAC_ALL)
+            ?: when (int(m, P.HVAC_AC_ON) ?: int(m, P.ACON)) {
+                1 -> true
+                0, 2 -> false
+                else -> bool(m, P.HVAC_AC_ON) ?: bool(m, P.ACON)
+            }
+        val hvacTempAosp = strictFloat(m, P.HVAC_TEMPERATURE_SET_AOSP, P.AREA_HVAC_DRIVER)
+            ?.takeIf { it.isFinite() && it in 16f..33f }
+        val hvacTempRaw = int(m, P.HVAC_TEMPERATURE_ADJUST, P.AREA_HVAC_DRIVER)?.takeIf { it in 0..30 }
+            ?: hvacTempAosp?.let { ((it - 17f) * 2f).toInt().coerceIn(0, 30) }
+        val hvacTempC = hvacTempAosp ?: hvacTempRaw?.let { 17f + it * 0.5f }
+        val hvacFan = strictInt(m, P.HVAC_FAN_SPEED_AOSP, P.AREA_HVAC_FAN)?.takeIf { it in 0..8 }
+            ?: int(m, P.HVAC_FAN_SPEED_ADJUST)?.takeIf { it in 0..8 }
+        // Direção no formato bitmask AOSP: 1=Rosto, 2=Pés, 3=Rosto+Pés, 4=Vidro, 6=Pés+Vidro
+        val hvacDir = strictInt(m, P.HVAC_FAN_DIRECTION_AOSP, P.AREA_HVAC_DRIVER)
+            ?.takeIf { it in setOf(1, 2, 3, 4, 5, 6, 7) }
+            ?: int(m, P.HVAC_FAN_DIRECTION)?.let(::vendorDirToAospMask)
+        val hvacDefFront = strictBool(m, P.HVAC_MAX_DEFROST_ON, P.AREA_HVAC_MAX_DEFROST)
             ?: int(m, P.HVAC_DEFROSTER, 1)?.let { it == 1 }
-        val hvacDefRear = int(m, P.HVAC_DEFROSTER, 2)?.let { it == 1 }
-            ?: bool(m, P.HVAC_ELECTRIC_DEFROSTER_ON, 2)
-        val hvacRecirc = int(m, P.HVAC_RECIRC_ON, 0)?.let { it == 1 }
-        val topSpeedMode = runCatching {
-            Settings.Global.getInt(app.contentResolver, P.SETTINGS_HVAC_TOP_SPEED, 0)
-        }.getOrDefault(0)
-        val hvacMaxCool = (topSpeedMode == 1) || (int(m, P.HVAC_MAX_AC_ON) == 1)
-        val hvacQuickHeat = topSpeedMode == 2
+        val hvacDefRear = strictBool(m, P.HVAC_ELECTRIC_DEFROSTER_ON_AOSP, P.AREA_HVAC_REAR_DEFROST)
+            ?: strictBool(m, P.HVAC_ELECTRIC_DEFROSTER_ON, P.AREA_HVAC_REAR_DEFROST)
+            ?: int(m, P.HVAC_DEFROSTER, 2)?.let { it == 1 }
+        val hvacRecirc = strictBool(m, P.HVAC_RECIRC_ON_AOSP, P.AREA_HVAC_ALL)
+            ?: int(m, P.HVAC_RECIRC_ON, 0)?.let { it == 1 }
+        val hvacMaxCool = strictBool(m, P.HVAC_MAX_AC_ON_AOSP, P.AREA_HVAC_ALL)
+            ?: int(m, P.HVAC_MAX_AC_ON)?.let { it == 1 }
+        val rapidWarmPid = resolveLogicalPropertyId(P.LOGICAL_HVAC_RAPID_WARMING)
+        val hvacQuickHeat = (rapidWarmPid?.let { strictBool(m, it, P.AREA_HVAC_ALL) })
+            ?: int(m, P.MAX_HEAT_KEY_STATE)?.let { it == 1 }
 
         val frunkOpen = int(m, P.BCM_HOOD_STATUS)?.let { it == 1 }
         val trunkOpen = int(m, P.BODY_DOOR_TRUNK_DOOR_POS)?.let { it > 0 }
@@ -459,6 +478,29 @@ class CarReader(context: Context) {
         }
     }
 
+    /** Resolve um Function ID lógico ECARX (ex: IHvac.HVAC_FUNC_RAPID_WARMING) para o propertyId do CarPropertyManager. */
+    fun resolveLogicalPropertyId(logicalId: Int): Int? =
+        wrapped.getOrPut(logicalId) { resolveWrapped(logicalId) }?.propertyId
+
+    private fun strictBool(m: CarPropertyManager, id: Int, area: Int): Boolean? =
+        runCatching { m.getProperty(Boolean::class.javaObjectType, id, area)?.value }.getOrNull()
+
+    private fun strictInt(m: CarPropertyManager, id: Int, area: Int): Int? =
+        runCatching { m.getProperty(Int::class.javaObjectType, id, area)?.value }.getOrNull()
+
+    private fun strictFloat(m: CarPropertyManager, id: Int, area: Int): Float? =
+        runCatching { m.getProperty(Float::class.javaObjectType, id, area)?.value }.getOrNull()
+
+    /** Converte enum vendor 0x21401020 (0..4) para bitmask AOSP (1=Rosto, 2=Pés, 3=Rosto+Pés, 4=Vidro, 6=Pés+Vidro). */
+    private fun vendorDirToAospMask(vendor: Int): Int? = when (vendor) {
+        0 -> 1 // Rosto
+        1 -> 3 // Rosto + Pés
+        2 -> 2 // Pés
+        3 -> 6 // Pés + Para-brisa
+        4 -> 4 // Para-brisa
+        else -> null
+    }
+
     private fun int(m: CarPropertyManager, id: Int, area: Int = 0): Int? =
         runCatching { m.getIntProperty(id, area) }
             .recoverCatching { m.getFloatProperty(id, area).toInt() }
@@ -466,7 +508,11 @@ class CarReader(context: Context) {
 
     private fun float(m: CarPropertyManager, id: Int, area: Int = 0): Float? =
         runCatching { m.getFloatProperty(id, area) }
-            .recoverCatching { m.getIntProperty(id, area).toFloat() }
+            .recoverCatching {
+                // Propriedades com tipo VHAL FLOAT (0x00600000) nunca são Integer; evita segunda chamada com erro no car_service.
+                if ((id and 0x00FF0000) == 0x00600000) throw it
+                m.getIntProperty(id, area).toFloat()
+            }
             .getOrNull()
 
     private fun bool(m: CarPropertyManager, id: Int, area: Int = 0): Boolean? =
