@@ -2,14 +2,44 @@ package com.energiaex2.app.ui.screens
 
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.energiaex2.app.R
 import com.energiaex2.app.data.Db
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * Métricas reais do espaço (em dp) medidas via BoxWithConstraints:
+ * permite que cada módulo modular se reorganize automaticamente conforme
+ * a largura e altura reais do slot escolhido pelo usuário — zero texto cortado!
+ */
+@Immutable
+internal data class SlotMetrics(
+    val w: Dp = 440.dp,
+    val h: Dp = 210.dp,
+) {
+    val isShort: Boolean get() = h < 155.dp
+    val isUltraShort: Boolean get() = h < 125.dp
+    val isNarrow: Boolean get() = w < 370.dp
+    val isWide: Boolean get() = w >= 400.dp
+    val isCompact: Boolean get() = isShort || isNarrow
+}
+
+/** Categorias de módulos na bandeja do Construtor de Layout. */
+@Immutable
+enum class DashModuleCategory(val label: String) {
+    ALL("Todos"),
+    DRIVE("Condução"),
+    ENERGY("Energia"),
+    VEHICLE("Veículo"),
+    UTILS("Utilitários"),
+}
+
+/**
  * Módulos arrastáveis disponíveis no Construtor de Layout do Dash EX2.
  * Cada módulo se adapta automaticamente ao tamanho do espaço (slot) onde for solto.
+ * O usuário não é obrigado a usar todos: basta preencher cada espaço com ao menos 1 módulo.
  */
 @Immutable
 enum class DashModuleId(
@@ -18,6 +48,7 @@ enum class DashModuleId(
     val shortTitle: String,
     val subtitle: String,
     @param:DrawableRes val iconRes: Int,
+    val category: DashModuleCategory = DashModuleCategory.VEHICLE,
 ) {
     CLIMATE(
         id = "climate",
@@ -25,6 +56,7 @@ enum class DashModuleId(
         shortTitle = "Clima",
         subtitle = "Ar-condicionado e carga ao vivo",
         iconRes = R.drawable.ic_geely_fan,
+        category = DashModuleCategory.VEHICLE,
     ),
     MEDIA(
         id = "media",
@@ -32,6 +64,15 @@ enum class DashModuleId(
         shortTitle = "Mídia",
         subtitle = "Volume, faixas, FM e CarPlay/AA",
         iconRes = R.drawable.ic_geely_volume,
+        category = DashModuleCategory.UTILS,
+    ),
+    APPS(
+        id = "apps",
+        title = "Apps · Favoritos & Recentes",
+        shortTitle = "Apps",
+        subtitle = "Favoritos em cima e recentes sem repetir",
+        iconRes = R.drawable.ic_geely_apps,
+        category = DashModuleCategory.UTILS,
     ),
     DRIVE_VOL(
         id = "drive_vol",
@@ -39,6 +80,7 @@ enum class DashModuleId(
         shortTitle = "Condução",
         subtitle = "Modos, regeneração, 12V e áudio",
         iconRes = R.drawable.ic_geely_drive,
+        category = DashModuleCategory.DRIVE,
     ),
     SHORTCUTS(
         id = "shortcuts",
@@ -46,6 +88,47 @@ enum class DashModuleId(
         shortTitle = "Atalhos",
         subtitle = "8 comandos rápidos (360°, vidros…)",
         iconRes = R.drawable.ic_geely_shortcuts,
+        category = DashModuleCategory.VEHICLE,
+    ),
+    POWER_PEDAL(
+        id = "power_pedal",
+        title = "Potência & Pedal",
+        shortTitle = "Potência kW",
+        subtitle = "Tração vs regeneração, pedal e AC",
+        iconRes = R.drawable.ic_geely_speed,
+        category = DashModuleCategory.DRIVE,
+    ),
+    ENERGY_FLOW(
+        id = "energy_flow",
+        title = "Fluxo de Energia",
+        shortTitle = "Fluxo %",
+        subtitle = "Tração, clima, bateria e 12V ao vivo",
+        iconRes = R.drawable.ic_geely_energia,
+        category = DashModuleCategory.ENERGY,
+    ),
+    TRIP_COMPUTER(
+        id = "trip_computer",
+        title = "Computador de Bordo",
+        shortTitle = "Viagem",
+        subtitle = "Km, tempo, kWh/100km e custo ao vivo",
+        iconRes = R.drawable.ic_geely_incline,
+        category = DashModuleCategory.DRIVE,
+    ),
+    DOORS_WINDOWS(
+        id = "doors_windows",
+        title = "Portas & Vidros",
+        shortTitle = "Raio-X",
+        subtitle = "Status das 4 portas, tampas e vidros %",
+        iconRes = R.drawable.ic_geely_windows,
+        category = DashModuleCategory.VEHICLE,
+    ),
+    CLOCK_STOP(
+        id = "clock_stop",
+        title = "Relógio & Parada",
+        shortTitle = "Relógio",
+        subtitle = "Hora digital e contador de parada",
+        iconRes = R.drawable.ic_geely_clock,
+        category = DashModuleCategory.UTILS,
     ),
     WEATHER(
         id = "weather",
@@ -53,6 +136,7 @@ enum class DashModuleId(
         shortTitle = "Tempo",
         subtitle = "Temperatura, cidade e previsão",
         iconRes = R.drawable.ic_geely_gps,
+        category = DashModuleCategory.UTILS,
     ),
     INCLINE_COMPASS(
         id = "incline_compass",
@@ -60,6 +144,7 @@ enum class DashModuleId(
         shortTitle = "Bússola",
         subtitle = "Ângulo da via e rumo GPS",
         iconRes = R.drawable.ic_geely_compass,
+        category = DashModuleCategory.DRIVE,
     ),
     SLICES(
         id = "slices",
@@ -67,6 +152,7 @@ enum class DashModuleId(
         shortTitle = "Fatia R$",
         subtitle = "Valor atual carregado na bateria",
         iconRes = R.drawable.ic_geely_energia,
+        category = DashModuleCategory.ENERGY,
     ),
     CONSUMPTION(
         id = "consumption",
@@ -74,6 +160,7 @@ enum class DashModuleId(
         shortTitle = "Consumo",
         subtitle = "Resumo das 3 últimas viagens",
         iconRes = R.drawable.ic_geely_incline,
+        category = DashModuleCategory.ENERGY,
     ),
     CHARGES(
         id = "charges",
@@ -81,6 +168,7 @@ enum class DashModuleId(
         shortTitle = "Recargas",
         subtitle = "Últimas cargas AC/DC e valores",
         iconRes = R.drawable.ic_geely_regen,
+        category = DashModuleCategory.ENERGY,
     ),
     CALENDAR(
         id = "calendar",
@@ -88,6 +176,39 @@ enum class DashModuleId(
         shortTitle = "Calendário",
         subtitle = "Km rodados e recargas no mês",
         iconRes = R.drawable.ic_geely_calendar,
+        category = DashModuleCategory.ENERGY,
+    ),
+    FUEL_SAVINGS(
+        id = "fuel_savings",
+        title = "Economia vs Gasolina",
+        shortTitle = "Economia",
+        subtitle = "R$ poupados e litros vs combustão",
+        iconRes = R.drawable.ic_geely_energia,
+        category = DashModuleCategory.ENERGY,
+    ),
+    CAN_I_REACH(
+        id = "can_i_reach",
+        title = "Chego lá?",
+        shortTitle = "Chego lá?",
+        subtitle = "SOC na chegada aos seus destinos",
+        iconRes = R.drawable.ic_geely_route,
+        category = DashModuleCategory.ENERGY,
+    ),
+    REVISIONS(
+        id = "revisions",
+        title = "Revisões (BR)",
+        shortTitle = "Revisões",
+        subtitle = "Próxima revisão Geely Brasil e preço",
+        iconRes = R.drawable.ic_geely_wrench,
+        category = DashModuleCategory.VEHICLE,
+    ),
+    PERF_TIMER(
+        id = "perf_timer",
+        title = "Cronômetro 0–100",
+        shortTitle = "0–100",
+        subtitle = "Tempos 0–50, 0–60, 0–100 e pico kW",
+        iconRes = R.drawable.ic_geely_speed,
+        category = DashModuleCategory.DRIVE,
     );
 
     companion object {

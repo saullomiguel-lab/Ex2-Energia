@@ -36,6 +36,10 @@ enum class Icon(val paths: List<String>, val filled: Boolean = false) {
     Clock(listOf(circle(12f, 12f, 9f), "M12 7v5l3 2")),
     Station(listOf("M4 21V5a2 2 0 0 1 2 -2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3 -3", "M10 7l-2 4h3l-2 4")),
     Info(listOf(circle(12f, 12f, 9f), "M12 11v5", "M12 8h0.01")),
+    Route(listOf("M12 21s-6 -5.4 -6 -10.5a6 6 0 1 1 12 0c0 5.1 -6 10.5 -6 10.5z", circle(12f, 10.5f, 2f))),
+    Wrench(listOf("M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.1 -3.1a5.5 5.5 0 0 1 -7.4 7.4l-6.6 6.6a2.1 2.1 0 1 1 -3 -3l6.6 -6.6a5.5 5.5 0 0 1 7.4 -7.4l-3.1 3.1z")),
+    Settings(listOf(circle(12f, 12f, 3f), "M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1l2.1 -2.1M17 7l2.1 -2.1")),
+    Dash(listOf("M4 4h7v7H4z", "M13 4h7v5h-7z", "M13 11h7v9h-7z", "M4 13h7v7H4z")),
 }
 
 private val cache = HashMap<Icon, ImageVector>()

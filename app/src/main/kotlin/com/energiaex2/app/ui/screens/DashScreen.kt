@@ -190,6 +190,7 @@ private data class PagerPageMeta(
     val title: String,
     val titleColor: Color? = null,
     val accentDot: Color? = null,
+    val onHeaderTap: (() -> Unit)? = null,
 )
 
 @Immutable
@@ -287,15 +288,24 @@ private fun SwipePagerHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Txt(
-            cur.title,
-            if (compactChrome) 12.5.sp else 14.sp,
-            FontWeight.Bold,
-            cur.titleColor ?: T.c.ink,
-            family = GeelyFont,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
+        val titleMod = if (cur.onHeaderTap != null) {
+            Modifier.weight(1f).clickable { cur.onHeaderTap.invoke() }
+        } else {
+            Modifier.weight(1f)
+        }
+        Row(titleMod, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Txt(
+                cur.title,
+                if (compactChrome) 12.5.sp else 14.sp,
+                FontWeight.Bold,
+                cur.titleColor ?: T.c.ink,
+                family = GeelyFont,
+                maxLines = 1,
+            )
+            if (cur.onHeaderTap != null) {
+                Txt("↗", if (compactChrome) 11.sp else 12.sp, FontWeight.Bold, T.c.blue, maxLines = 1)
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compactChrome) 4.dp else 5.dp),
@@ -407,8 +417,19 @@ fun DashScreen(
     val zenTimeoutSec = remember(ver) {
         state.db.setting("dash_zen_timeout_sec")?.toIntOrNull()?.coerceIn(3, 30) ?: 8
     }
+    val smartStopEnabled = remember(ver) { state.db.setting("dash_smart_stop_timer") != "0" }
+    val parkSummaryEnabled = remember(ver) { state.db.setting("dash_park_summary") != "0" }
     val onToggleZen: () -> Unit = {
         state.db.setSetting("dash_zen_mode", if (zenMode) "0" else "1")
+    }
+
+    // Automação: Contador parado inteligente (1 Hz sem recompor DashScreen!)
+    LaunchedEffect(smartStopEnabled) {
+        while (true) {
+            val s = CarRepository.state.value
+            SmartStopTimerState.tick(s.speedKmh, s.gear, smartStopEnabled)
+            delay(1_000L)
+        }
     }
 
     val appLang = LocalAppLang.current
@@ -457,6 +478,7 @@ fun DashScreen(
                     isCharging = isCharging,
                     zenMode = zenMode,
                     zenTimeoutSec = zenTimeoutSec,
+                    parkSummaryEnabled = parkSummaryEnabled,
                     onToggleZen = onToggleZen,
                     onOpenSettings = { settingsOpen = true },
                     preferChargeCard = preferChargeCard,
@@ -470,6 +492,11 @@ fun DashScreen(
                     "C" -> "c_top_right"
                     else -> "b_top_right"
                 }
+                val smallestSlotId = when (layoutMode) {
+                    "A" -> "a_top_right"
+                    "C" -> "c_bot_left"
+                    else -> "b_bot_right"
+                }
                 val heroRow: @Composable (Modifier) -> Unit = { rowMod ->
                     Row(rowMod, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         val heroBlock: @Composable () -> Unit = {
@@ -481,6 +508,7 @@ fun DashScreen(
                                 color = color,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
+                                parkSummaryEnabled = parkSummaryEnabled,
                                 onToggleZen = onToggleZen,
                                 onOpenSettings = { settingsOpen = true },
                                 modifier = Modifier.weight(0.705f).fillMaxHeight(),
@@ -491,11 +519,13 @@ fun DashScreen(
                                 slotId = topSlotId,
                                 modules = layoutConfig.modulesFor(topSlotId),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.COMPACT,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = topSlotId == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -518,11 +548,13 @@ fun DashScreen(
                                 slotId = "a_bot_left",
                                 modules = layoutConfig.modulesFor("a_bot_left"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.NORMAL,
                                 compact = false,
                                 narrow = false,
+                                isSmallestSlot = "a_bot_left" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -534,11 +566,13 @@ fun DashScreen(
                                 slotId = "a_bot_right",
                                 modules = layoutConfig.modulesFor("a_bot_right"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.NORMAL,
                                 compact = false,
                                 narrow = false,
+                                isSmallestSlot = "a_bot_right" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -552,11 +586,13 @@ fun DashScreen(
                                 slotId = "c_bot_left",
                                 modules = layoutConfig.modulesFor("c_bot_left"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.COMPACT,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = "c_bot_left" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -568,11 +604,13 @@ fun DashScreen(
                                 slotId = "c_bot_right",
                                 modules = layoutConfig.modulesFor("c_bot_right"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.WIDE,
                                 compact = false,
                                 narrow = false,
+                                isSmallestSlot = "c_bot_right" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -586,11 +624,13 @@ fun DashScreen(
                                 slotId = "b_bot_left",
                                 modules = layoutConfig.modulesFor("b_bot_left"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.COMPACT,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = "b_bot_left" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -602,11 +642,13 @@ fun DashScreen(
                                 slotId = "b_bot_center",
                                 modules = layoutConfig.modulesFor("b_bot_center"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.COMPACT,
                                 compact = true,
                                 narrow = false,
+                                isSmallestSlot = "b_bot_center" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -618,11 +660,13 @@ fun DashScreen(
                                 slotId = "b_bot_right",
                                 modules = layoutConfig.modulesFor("b_bot_right"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.COMPACT,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = "b_bot_right" == smallestSlotId,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -821,6 +865,7 @@ private fun DashCarPlayRoot(
     isCharging: Boolean,
     zenMode: Boolean,
     zenTimeoutSec: Int,
+    parkSummaryEnabled: Boolean,
     onToggleZen: () -> Unit,
     onOpenSettings: () -> Unit,
     preferChargeCard: Boolean,
@@ -870,6 +915,7 @@ private fun DashCarPlayRoot(
                             color = color,
                             zenMode = zenMode,
                             zenTimeoutSec = zenTimeoutSec,
+                            parkSummaryEnabled = parkSummaryEnabled,
                             onToggleZen = onToggleZen,
                             onOpenSettings = onOpenSettings,
                             modifier = Modifier.weight(0.352f).fillMaxHeight(),
@@ -897,11 +943,13 @@ private fun DashCarPlayRoot(
                             slotId = "e_bot_1",
                             modules = layoutConfig.modulesFor("e_bot_1"),
                             state = state,
+                            reals = reals,
                             dbSnap = dbSnap,
                             isCharging = isCharging,
                             climateMode = ClimateSizeMode.SLIM,
                             compact = true,
                             narrow = false,
+                            isSmallestSlot = false,
                             zenMode = zenMode,
                             zenTimeoutSec = zenTimeoutSec,
                             preferChargeCard = preferChargeCard,
@@ -915,11 +963,13 @@ private fun DashCarPlayRoot(
                             slotId = "e_bot_2",
                             modules = layoutConfig.modulesFor("e_bot_2"),
                             state = state,
+                            reals = reals,
                             dbSnap = dbSnap,
                             isCharging = isCharging,
                             climateMode = ClimateSizeMode.SLIM,
                             compact = true,
                             narrow = false,
+                            isSmallestSlot = false,
                             zenMode = zenMode,
                             zenTimeoutSec = zenTimeoutSec,
                             preferChargeCard = preferChargeCard,
@@ -933,11 +983,13 @@ private fun DashCarPlayRoot(
                             slotId = "e_bot_3",
                             modules = layoutConfig.modulesFor("e_bot_3"),
                             state = state,
+                            reals = reals,
                             dbSnap = dbSnap,
                             isCharging = isCharging,
                             climateMode = ClimateSizeMode.SLIM,
                             compact = true,
                             narrow = true,
+                            isSmallestSlot = true,
                             zenMode = zenMode,
                             zenTimeoutSec = zenTimeoutSec,
                             preferChargeCard = preferChargeCard,
@@ -979,6 +1031,7 @@ private fun DashCarPlayRoot(
                     color = color,
                     zenMode = zenMode,
                     zenTimeoutSec = zenTimeoutSec,
+                    parkSummaryEnabled = parkSummaryEnabled,
                     onToggleZen = onToggleZen,
                     onOpenSettings = onOpenSettings,
                     modifier = m,
@@ -998,11 +1051,13 @@ private fun DashCarPlayRoot(
                                 slotId = "f_bot_left",
                                 modules = layoutConfig.modulesFor("f_bot_left"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.BAR,
                                 compact = true,
                                 narrow = false,
+                                isSmallestSlot = false,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -1014,11 +1069,13 @@ private fun DashCarPlayRoot(
                                 slotId = "f_bot_right",
                                 modules = layoutConfig.modulesFor("f_bot_right"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.BAR,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = true,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -1063,6 +1120,7 @@ private fun DashCarPlayRoot(
                     color = color,
                     zenMode = zenMode,
                     zenTimeoutSec = zenTimeoutSec,
+                    parkSummaryEnabled = parkSummaryEnabled,
                     onToggleZen = onToggleZen,
                     onOpenSettings = onOpenSettings,
                     modifier = m,
@@ -1082,11 +1140,13 @@ private fun DashCarPlayRoot(
                                 slotId = "d_bot_left",
                                 modules = layoutConfig.modulesFor("d_bot_left"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.SLIM,
                                 compact = true,
                                 narrow = false,
+                                isSmallestSlot = false,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -1098,11 +1158,13 @@ private fun DashCarPlayRoot(
                                 slotId = "d_bot_right",
                                 modules = layoutConfig.modulesFor("d_bot_right"),
                                 state = state,
+                                reals = reals,
                                 dbSnap = dbSnap,
                                 isCharging = isCharging,
                                 climateMode = ClimateSizeMode.SLIM,
                                 compact = true,
                                 narrow = true,
+                                isSmallestSlot = true,
                                 zenMode = zenMode,
                                 zenTimeoutSec = zenTimeoutSec,
                                 preferChargeCard = preferChargeCard,
@@ -1147,16 +1209,16 @@ private fun DashCarPlayRoot(
  * permite que cada módulo modular se reorganize automaticamente conforme
  * a largura e altura reais do slot escolhido pelo usuário — zero texto cortado!
  */
-@Immutable
-private data class SlotMetrics(
-    val w: Dp = 440.dp,
-    val h: Dp = 210.dp,
-) {
-    val isShort: Boolean get() = h < 155.dp
-    val isUltraShort: Boolean get() = h < 125.dp
-    val isNarrow: Boolean get() = w < 370.dp
-    val isWide: Boolean get() = w >= 400.dp
-    val isCompact: Boolean get() = isShort || isNarrow
+private fun moduleDeepLinkView(m: DashModuleId): View? = when (m) {
+    DashModuleId.ENERGY_FLOW -> View.EnergyMon
+    DashModuleId.TRIP_COMPUTER -> View.LiveTrip
+    DashModuleId.SLICES -> View.ChargeV
+    DashModuleId.CONSUMPTION, DashModuleId.FUEL_SAVINGS -> View.Trips
+    DashModuleId.CHARGES -> View.History
+    DashModuleId.CALENDAR -> View.Cal
+    DashModuleId.CAN_I_REACH -> View.CanIReach
+    DashModuleId.REVISIONS -> View.Revisions
+    else -> null
 }
 
 @Composable
@@ -1164,11 +1226,13 @@ private fun ModularSlotHost(
     slotId: String,
     modules: List<DashModuleId>,
     state: AppState,
+    reals: DashReals,
     dbSnap: DashDbSnapshot,
     isCharging: Boolean,
     climateMode: ClimateSizeMode,
     compact: Boolean,
     narrow: Boolean,
+    isSmallestSlot: Boolean = false,
     zenMode: Boolean,
     zenTimeoutSec: Int,
     preferChargeCard: Boolean,
@@ -1176,6 +1240,19 @@ private fun ModularSlotHost(
     onPickStation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Automação: Contador parado inteligente assume temporariamente o menor card!
+    if (isSmallestSlot) {
+        val stopUi by SmartStopTimerState.ui.collectAsState()
+        if (stopUi.overlayVisible) {
+            SmartStopOverlayCard(
+                stopState = stopUi,
+                onDismiss = { SmartStopTimerState.dismissOverlay() },
+                modifier = modifier,
+            )
+            return
+        }
+    }
+
     val safeModules = if (modules.isNotEmpty()) modules else listOf(DashModuleId.WEATHER)
     if (safeModules.size == 1) {
         val only = safeModules[0]
@@ -1199,6 +1276,7 @@ private fun ModularSlotHost(
                 )
             }
         } else {
+            val deepLink = moduleDeepLinkView(only)
             ZenRevealCard(
                 zenMode = zenMode,
                 timeoutSec = zenTimeoutSec,
@@ -1216,7 +1294,14 @@ private fun ModularSlotHost(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(if (compactChrome) 5.dp else 8.dp),
                         ) {
-                            Box(Modifier.height(if (compactChrome) 18.dp else 22.dp), contentAlignment = Alignment.CenterStart) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(if (compactChrome) 18.dp else 22.dp)
+                                    .then(if (deepLink != null) Modifier.clickable { state.go(deepLink) } else Modifier),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Txt(
                                     only.title,
                                     if (compactChrome) 12.5.sp else 14.sp,
@@ -1224,13 +1309,18 @@ private fun ModularSlotHost(
                                     T.c.ink,
                                     family = GeelyFont,
                                     maxLines = 1,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (deepLink != null) {
+                                    Txt("↗", if (compactChrome) 11.5.sp else 13.sp, FontWeight.Bold, T.c.blue)
+                                }
                             }
                             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                                 val metrics = SlotMetrics(maxWidth, maxHeight)
                                 ModularModuleContent(
                                     module = only,
                                     state = state,
+                                    reals = reals,
                                     dbSnap = dbSnap,
                                     climateMode = climateMode,
                                     metrics = metrics,
@@ -1252,11 +1342,13 @@ private fun ModularSlotHost(
         val showingCharge = isCharging && preferChargeCard
         PagerPages(
             safeModules.map { m ->
+                val dl = moduleDeepLinkView(m)
+                val tapAction: (() -> Unit)? = dl?.let { target -> { state.go(target) } }
                 if (m == DashModuleId.CLIMATE) {
                     if (showingCharge) PagerPageMeta("⚡ Carga ao vivo", titleColor = battCol, accentDot = battCol)
                     else PagerPageMeta("Climatização", accentDot = if (isCharging) battCol else null)
                 } else {
-                    PagerPageMeta(m.title)
+                    PagerPageMeta(m.title, onHeaderTap = tapAction)
                 }
             }
         )
@@ -1288,6 +1380,7 @@ private fun ModularSlotHost(
                 ModularModuleContent(
                     module = mod,
                     state = state,
+                    reals = reals,
                     dbSnap = dbSnap,
                     climateMode = climateMode,
                     metrics = metrics,
@@ -1304,6 +1397,7 @@ private fun ModularSlotHost(
 private fun ModularModuleContent(
     module: DashModuleId,
     state: AppState,
+    reals: DashReals,
     dbSnap: DashDbSnapshot,
     climateMode: ClimateSizeMode,
     metrics: SlotMetrics,
@@ -1317,6 +1411,7 @@ private fun ModularModuleContent(
         metrics.w < 380.dp -> ClimateSizeMode.COMPACT
         else -> climateMode
     }
+    val activePrice = dbSnap.slicesSnap?.activePricePerKwh ?: dbSnap.basePrice
     when (module) {
         DashModuleId.CLIMATE -> ClimateOrChargeSlot(
             dbSnap = dbSnap,
@@ -1326,14 +1421,30 @@ private fun ModularModuleContent(
             mode = autoClimate,
         )
         DashModuleId.MEDIA -> MediaAppsContent(compact = metrics.isCompact)
+        DashModuleId.APPS -> DashAppsModuleCard(state = state, metrics = metrics)
         DashModuleId.DRIVE_VOL -> DriveAndVolumeComboContentSlim(showPrevNext = !metrics.isNarrow)
         DashModuleId.SHORTCUTS -> ShortcutsGridContent(cols = 4, compact = metrics.isCompact, modifier = Modifier.fillMaxSize())
+        DashModuleId.POWER_PEDAL -> DashPowerPedalModuleCard(metrics = metrics)
+        DashModuleId.ENERGY_FLOW -> DashEnergyFlowModuleCard(state = state, metrics = metrics)
+        DashModuleId.TRIP_COMPUTER -> DashTripComputerModuleCard(
+            state = state,
+            activeTrip = dbSnap.activeTrip,
+            lastTrip = dbSnap.lastTrip,
+            activePricePerKwh = activePrice,
+            metrics = metrics,
+        )
+        DashModuleId.DOORS_WINDOWS -> DashDoorsWindowsModuleCard(metrics = metrics)
+        DashModuleId.CLOCK_STOP -> DashClockStopModuleCard(metrics = metrics)
         DashModuleId.WEATHER -> UpperRightWeatherPage(compact = metrics.isCompact, ultraShort = metrics.isUltraShort)
         DashModuleId.INCLINE_COMPASS -> DashInclineCompassPage(compact = metrics.isShort)
         DashModuleId.SLICES -> DashSlicesPage(state, dbSnap, metrics)
         DashModuleId.CONSUMPTION -> DashConsumptionPage(state, dbSnap, metrics)
         DashModuleId.CHARGES -> DashChargesPage(state, dbSnap, metrics)
         DashModuleId.CALENDAR -> DashCalendarPage(state, dbSnap.cal, metrics)
+        DashModuleId.FUEL_SAVINGS -> DashFuelSavingsModuleCard(state = state, metrics = metrics)
+        DashModuleId.CAN_I_REACH -> DashCanIReachModuleCard(state = state, reals = reals, metrics = metrics)
+        DashModuleId.REVISIONS -> DashRevisionsModuleCard(state = state, metrics = metrics)
+        DashModuleId.PERF_TIMER -> DashPerfTimerModuleCard(state = state, metrics = metrics)
     }
 }
 
@@ -1346,8 +1457,14 @@ private fun ModularModuleZenGlance(
     when (module) {
         DashModuleId.CLIMATE -> ClimateZenGlance(dbSnap = dbSnap, onReveal = onReveal)
         DashModuleId.MEDIA -> MediaZenGlance(onReveal = onReveal)
+        DashModuleId.APPS -> ZenGlanceTile(R.drawable.ic_geely_apps, "Apps", "Favoritos & Recentes", onReveal)
         DashModuleId.DRIVE_VOL -> DriveVolZenGlance(onReveal = onReveal)
         DashModuleId.SHORTCUTS -> MultiToolsZenGlance(page = 0, dbSnap = dbSnap, onReveal = onReveal)
+        DashModuleId.POWER_PEDAL -> ZenGlanceTile(R.drawable.ic_geely_speed, "Potência & Pedal", "Tração · Regen kW", onReveal)
+        DashModuleId.ENERGY_FLOW -> ZenGlanceTile(R.drawable.ic_geely_energia, "Fluxo de Energia", "Tração · Clima · 12V", onReveal, accent = T.c.batt)
+        DashModuleId.TRIP_COMPUTER -> ZenGlanceTile(R.drawable.ic_geely_incline, "Computador de Bordo", "Viagem ao vivo", onReveal)
+        DashModuleId.DOORS_WINDOWS -> ZenGlanceTile(R.drawable.ic_geely_windows, "Portas & Vidros", "Raio-X do EX2", onReveal)
+        DashModuleId.CLOCK_STOP -> ZenGlanceTile(R.drawable.ic_geely_clock, "Relógio & Parada", "Hora & Cronômetro", onReveal)
         DashModuleId.WEATHER -> WeatherEnergyZenGlance(page = 0, dbSnap = dbSnap, onReveal = onReveal)
         DashModuleId.INCLINE_COMPASS -> ZenGlanceTile(
             iconRes = R.drawable.ic_geely_compass,
@@ -1357,6 +1474,10 @@ private fun ModularModuleZenGlance(
         )
         DashModuleId.SLICES, DashModuleId.CONSUMPTION, DashModuleId.CHARGES, DashModuleId.CALENDAR ->
             EnergyZenGlance(dbSnap = dbSnap, onReveal = onReveal)
+        DashModuleId.FUEL_SAVINGS -> ZenGlanceTile(R.drawable.ic_geely_energia, "Economia vs Gasolina", "Toque para ver R$", onReveal, accent = T.c.batt)
+        DashModuleId.CAN_I_REACH -> ZenGlanceTile(R.drawable.ic_geely_route, "Chego lá?", "Destinos salvos", onReveal, accent = T.c.blue)
+        DashModuleId.REVISIONS -> ZenGlanceTile(R.drawable.ic_geely_wrench, "Revisões (BR)", "Tabela Geely Brasil", onReveal)
+        DashModuleId.PERF_TIMER -> ZenGlanceTile(R.drawable.ic_geely_speed, "Cronômetro 0–100", "Toque para medir", onReveal, accent = T.c.test)
     }
 }
 
@@ -2066,6 +2187,7 @@ private fun VerticalVehicleHeroCard(
     color: String,
     zenMode: Boolean,
     zenTimeoutSec: Int,
+    parkSummaryEnabled: Boolean,
     onToggleZen: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2073,7 +2195,6 @@ private fun VerticalVehicleHeroCard(
     val ctx = LocalContext.current
     val car by CarRepository.state.collectAsState()
     val ctrl by CarRepository.chargeControl.collectAsState()
-    val homeEnabled by DashSystemController.homeEnabled.collectAsState()
     val upd by AppUpdater.state.collectAsState()
     val inPark = car.inPark
     val isSlim = variant == VerticalHeroVariant.SLIM
@@ -2219,62 +2340,47 @@ private fun VerticalVehicleHeroCard(
                     .padding(horizontal = if (isSlim) 9.dp else 11.dp, vertical = if (isTop) 7.dp else 9.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isTop) 4.dp else 6.dp),
             ) {
-                // Linha 1: Barra de navegação limpa + Configurações (sempre 100% visível)
+                // Linha 1: Barra de navegação redesenhada (App Energia EX2 em destaque + Geely + Engrenagem)
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         Modifier
-                            .weight(1.15f)
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(T.c.blue.copy(alpha = 0.18f))
+                            .weight(1.35f)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(T.c.blue)
                             .clickable { state.go(View.Trips) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        GeelyIcon(R.drawable.ic_geely_dashboard, Color.White, 13.dp)
+                        Spacer(Modifier.width(5.dp))
+                        Txt(if (isSlim) "App EX2 ↗" else "Energia EX2 ↗", 11.5.sp, FontWeight.Bold, Color.White, maxLines = 1)
+                    }
+                    Row(
+                        softTile(radius = 10.dp)
+                            .weight(0.75f)
+                            .height(32.dp)
+                            .clickable { DashSystemController.launchGeelyEnergy(ctx) }
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        GeelyIcon(R.drawable.ic_geely_energia, T.c.blue, 13.dp)
+                        GeelyIcon(R.drawable.ic_geely_energia, T.c.ink, 13.dp)
                         Spacer(Modifier.width(4.dp))
-                        Txt(if (isSlim) "EX2" else "Energia EX2", 11.sp, FontWeight.Bold, T.c.blue, maxLines = 1)
-                    }
-                    Row(
-                        softTile(radius = 9.dp)
-                            .weight(0.75f)
-                            .height(30.dp)
-                            .clickable { DashSystemController.launchGeelyEnergy(ctx) }
-                            .padding(horizontal = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        GeelyIcon(R.drawable.ic_geely_energia, T.c.ink, 12.dp)
-                        Spacer(Modifier.width(3.dp))
-                        Txt("Geely", 11.sp, FontWeight.SemiBold, T.c.ink, maxLines = 1)
-                    }
-                    Row(
-                        Modifier
-                            .weight(0.85f)
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (homeEnabled) T.c.batt.copy(alpha = 0.22f) else T.c.card2)
-                            .clickable { DashSystemController.setHomeLauncherEnabled(ctx, !homeEnabled) }
-                            .padding(horizontal = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        GeelyIcon(R.drawable.ic_geely_home, if (homeEnabled) T.c.batt else T.c.ink, 12.dp)
-                        Spacer(Modifier.width(3.dp))
-                        Txt(if (homeEnabled) "Início ✓" else "Início", 10.5.sp, FontWeight.Bold, if (homeEnabled) T.c.batt else T.c.ink, maxLines = 1)
+                        Txt("Geely", 11.5.sp, FontWeight.SemiBold, T.c.ink, maxLines = 1)
                     }
                     Box(
-                        softTile(radius = 9.dp)
-                            .size(30.dp)
+                        softTile(radius = 10.dp)
+                            .size(32.dp)
                             .clickable(onClick = onOpenSettings),
                         contentAlignment = Alignment.Center,
                     ) {
-                        GeelyIcon(R.drawable.ic_geely_settings, T.c.ink, 15.dp)
+                        GeelyIcon(R.drawable.ic_geely_settings, T.c.ink, 16.dp)
                         if (upd.hasUpdate) {
                             Box(
                                 Modifier
@@ -2405,28 +2511,80 @@ private fun VerticalVehicleHeroCard(
                     }
                 }
 
-                // Linha 5: Viagem atual
-                Row(
+                // Automação A: Ao engatar P depois de rodar >= 0.5 km, expande temporariamente a seção de viagem
+                var wasDrivingVert by remember { mutableStateOf(false) }
+                var parkSummaryVert by remember { mutableStateOf(false) }
+                LaunchedEffect(car.gear, tripKm, parkSummaryEnabled) {
+                    if (car.gear == 'D' || car.gear == 'R') {
+                        if (tripKm >= 0.5f) wasDrivingVert = true
+                        parkSummaryVert = false
+                    } else if (car.gear == 'P' && wasDrivingVert && parkSummaryEnabled) {
+                        wasDrivingVert = false
+                        parkSummaryVert = true
+                    }
+                }
+                LaunchedEffect(parkSummaryVert) {
+                    if (parkSummaryVert) {
+                        delay(12_000L)
+                        parkSummaryVert = false
+                    }
+                }
+
+                // Linha 5: Viagem atual (expande temporariamente em P com resumo completo!)
+                val tripKwhUsedV = tripUsedPct / 100f * Energy.CAPACITY_KWH
+                val tripAvgKwh100V = if (tripKm >= 0.5f && tripKwhUsedV > 0.05f) tripKwhUsedV / tripKm * 100f else null
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(T.c.card2.copy(alpha = if (T.c.dark) 0.65f else 0.90f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (parkSummaryVert) T.c.batt.copy(alpha = 0.14f) else T.c.card2.copy(alpha = if (T.c.dark) 0.65f else 0.90f))
+                        .then(if (parkSummaryVert) Modifier.border(1.dp, T.c.batt.copy(alpha = 0.55f), RoundedCornerShape(10.dp)) else Modifier)
                         .clickable { state.go(View.LiveTrip) }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 9.dp, vertical = if (parkSummaryVert) 7.dp else 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (isLiveTrip) T.c.batt else T.c.muted.copy(alpha = 0.5f)))
-                        Txt(if (isLiveTrip) "VIAGEM" else "ÚLTIMA", 9.5.sp, FontWeight.Bold, T.c.muted)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (parkSummaryVert || isLiveTrip) T.c.batt else T.c.muted.copy(alpha = 0.5f)))
+                            Txt(
+                                if (parkSummaryVert) "RESUMO · ESTACIONADO" else if (isLiveTrip) "VIAGEM" else "ÚLTIMA",
+                                9.5.sp,
+                                FontWeight.Bold,
+                                if (parkSummaryVert) T.c.batt else T.c.muted,
+                            )
+                        }
+                        if (parkSummaryVert) {
+                            Txt("×", 13.sp, FontWeight.Bold, T.c.muted, Modifier.clickable { parkSummaryVert = false })
+                        } else {
+                            Num(money(tripCostBrl), 13.5.sp, T.c.batt, FontWeight.Bold)
+                            Box(Modifier.width(1.dp).height(12.dp).background(T.c.line.copy(alpha = 0.55f)))
+                            Num(tripTimeTxt, 13.sp, T.c.ink, FontWeight.Bold)
+                            Box(Modifier.width(1.dp).height(12.dp).background(T.c.line.copy(alpha = 0.55f)))
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Num(n1(tripKm), 13.5.sp, T.c.ink, FontWeight.Bold)
+                                Txt("km", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                            }
+                        }
                     }
-                    Num(money(tripCostBrl), 13.5.sp, T.c.batt, FontWeight.Bold)
-                    Box(Modifier.width(1.dp).height(12.dp).background(T.c.line.copy(alpha = 0.55f)))
-                    Num(tripTimeTxt, 13.sp, T.c.ink, FontWeight.Bold)
-                    Box(Modifier.width(1.dp).height(12.dp).background(T.c.line.copy(alpha = 0.55f)))
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Num(n1(tripKm), 13.5.sp, T.c.ink, FontWeight.Bold)
-                        Txt("km", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                    if (parkSummaryVert) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Num("${n1(tripKm)} km", 14.sp, T.c.ink, FontWeight.Bold)
+                            Num(tripTimeTxt, 13.5.sp, T.c.ink, FontWeight.Bold)
+                            Num(money(tripCostBrl), 14.sp, T.c.batt, FontWeight.Bold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Txt(
+                                tripAvgKwh100V?.let { "Média ${n1(it)} kWh/100km" } ?: "Energia ${n2(tripKwhUsedV)} kWh",
+                                10.sp,
+                                FontWeight.SemiBold,
+                                T.c.blue,
+                            )
+                            Txt("Ver detalhes ›", 10.sp, FontWeight.Bold, T.c.batt)
+                        }
                     }
                 }
 
@@ -2480,6 +2638,7 @@ private fun VehicleHeroCard(
     color: String,
     zenMode: Boolean,
     zenTimeoutSec: Int,
+    parkSummaryEnabled: Boolean,
     onToggleZen: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2719,47 +2878,103 @@ private fun VehicleHeroCard(
                         }
                     }
 
+                    // Automação A: Ao engatar P após rodar >= 0.5 km, expande temporariamente a faixa de viagem com resumo completo!
+                    var wasDrivingHero by remember { mutableStateOf(false) }
+                    var parkSummaryHero by remember { mutableStateOf(false) }
+                    LaunchedEffect(car.gear, tripKm, parkSummaryEnabled) {
+                        if (car.gear == 'D' || car.gear == 'R') {
+                            if (tripKm >= 0.5f) wasDrivingHero = true
+                            parkSummaryHero = false
+                        } else if (car.gear == 'P' && wasDrivingHero && parkSummaryEnabled) {
+                            wasDrivingHero = false
+                            parkSummaryHero = true
+                        }
+                    }
+                    LaunchedEffect(parkSummaryHero) {
+                        if (parkSummaryHero) {
+                            delay(12_000L)
+                            parkSummaryHero = false
+                        }
+                    }
+
+                    val heroKwhUsed = tripUsedPct / 100f * Energy.CAPACITY_KWH
+                    val heroAvgKwh100 = if (tripKm >= 0.5f && heroKwhUsed > 0.05f) heroKwhUsed / tripKm * 100f else null
+
                     // Viagem Atual / Última Viagem abaixo da barra de autonomias
-                    Row(
+                    Column(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(11.dp))
-                            .background(T.c.card2.copy(alpha = if (T.c.dark) 0.62f else 0.88f))
+                            .background(if (parkSummaryHero) T.c.batt.copy(alpha = 0.14f) else T.c.card2.copy(alpha = if (T.c.dark) 0.62f else 0.88f))
+                            .then(if (parkSummaryHero) Modifier.border(1.2.dp, T.c.batt.copy(alpha = 0.55f), RoundedCornerShape(11.dp)) else Modifier)
                             .clickable { state.go(View.LiveTrip) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 12.dp, vertical = if (parkSummaryHero) 9.dp else 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isLiveTrip) T.c.batt else T.c.muted.copy(alpha = 0.5f))
-                            )
-                            Txt(
-                                if (isLiveTrip) "VIAGEM ATUAL" else "ÚLTIMA VIAGEM",
-                                10.5.sp,
-                                FontWeight.Bold,
-                                T.c.muted,
-                                maxLines = 1,
-                            )
-                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (parkSummaryHero || isLiveTrip) T.c.batt else T.c.muted.copy(alpha = 0.5f))
+                                )
+                                Txt(
+                                    if (parkSummaryHero) "RESUMO DA VIAGEM · ESTACIONADO" else if (isLiveTrip) "VIAGEM ATUAL" else "ÚLTIMA VIAGEM",
+                                    10.5.sp,
+                                    FontWeight.Bold,
+                                    if (parkSummaryHero) T.c.batt else T.c.muted,
+                                    maxLines = 1,
+                                )
+                            }
 
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Txt("Custo", 10.5.sp, FontWeight.Medium, T.c.muted, Modifier.padding(bottom = 1.dp))
-                                Num(money(tripCostBrl), 15.5.sp, T.c.batt, FontWeight.Bold)
+                            if (parkSummaryHero) {
+                                Txt("Fechar ×", 11.sp, FontWeight.Bold, T.c.muted, Modifier.clickable { parkSummaryHero = false })
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Txt("Custo", 10.5.sp, FontWeight.Medium, T.c.muted, Modifier.padding(bottom = 1.dp))
+                                        Num(money(tripCostBrl), 15.5.sp, T.c.batt, FontWeight.Bold)
+                                    }
+                                    Box(Modifier.width(1.dp).height(14.dp).background(T.c.line.copy(alpha = 0.55f)))
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Txt("Tempo", 10.5.sp, FontWeight.Medium, T.c.muted, Modifier.padding(bottom = 1.dp))
+                                        Num(tripTimeTxt, 15.sp, T.c.ink, FontWeight.Bold)
+                                    }
+                                    Box(Modifier.width(1.dp).height(14.dp).background(T.c.line.copy(alpha = 0.55f)))
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Num(n1(tripKm), 15.5.sp, T.c.ink, FontWeight.Bold)
+                                        Txt("km", 11.sp, FontWeight.SemiBold, T.c.muted, Modifier.padding(bottom = 1.dp))
+                                    }
+                                }
                             }
-                            Box(Modifier.width(1.dp).height(14.dp).background(T.c.line.copy(alpha = 0.55f)))
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Txt("Tempo", 10.5.sp, FontWeight.Medium, T.c.muted, Modifier.padding(bottom = 1.dp))
-                                Num(tripTimeTxt, 15.sp, T.c.ink, FontWeight.Bold)
-                            }
-                            Box(Modifier.width(1.dp).height(14.dp).background(T.c.line.copy(alpha = 0.55f)))
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Num(n1(tripKm), 15.5.sp, T.c.ink, FontWeight.Bold)
-                                Txt("km", 11.sp, FontWeight.SemiBold, T.c.muted, Modifier.padding(bottom = 1.dp))
+                        }
+                        if (parkSummaryHero) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    Txt("Distância", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                                    Num("${n1(tripKm)} km", 16.sp, T.c.ink, FontWeight.Bold)
+                                }
+                                Column {
+                                    Txt("Duração", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                                    Num(tripTimeTxt, 16.sp, T.c.ink, FontWeight.Bold)
+                                }
+                                Column {
+                                    Txt("Consumo", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                                    Num(heroAvgKwh100?.let { "${n1(it)} kWh/100" } ?: "${n2(heroKwhUsed)} kWh", 15.5.sp, T.c.blue, FontWeight.Bold)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Txt("Custo total", 9.5.sp, FontWeight.SemiBold, T.c.muted)
+                                    Num(money(tripCostBrl), 16.sp, T.c.batt, FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -2896,49 +3111,36 @@ private fun TopActionButtons(
     onOpenSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val homeEnabled by DashSystemController.homeEnabled.collectAsState()
     val upd by AppUpdater.state.collectAsState()
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Botão principal claro e inconfundível para voltar/abrir o App Energia EX2 completo
         Row(
             Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(T.c.blue.copy(alpha = 0.18f))
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(T.c.blue)
                 .clickable { state.go(View.Trips) }
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            GeelyIcon(R.drawable.ic_geely_energia, T.c.blue, 14.dp)
-            Txt("Energia EX2", 11.5.sp, FontWeight.Bold, T.c.blue, maxLines = 1)
+            GeelyIcon(R.drawable.ic_geely_dashboard, Color.White, 14.dp)
+            Txt("Energia EX2 ↗", 12.sp, FontWeight.Bold, Color.White, maxLines = 1)
         }
         Row(
-            softTile(radius = 9.dp)
-                .height(32.dp)
+            softTile(radius = 10.dp)
+                .height(34.dp)
                 .clickable { DashSystemController.launchGeelyEnergy(ctx) }
-                .padding(horizontal = 7.dp),
+                .padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             GeelyIcon(R.drawable.ic_geely_energia, T.c.ink, 14.dp)
             Txt("Geely", 11.5.sp, FontWeight.SemiBold, T.c.ink, maxLines = 1)
         }
-        Row(
-            Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (homeEnabled) T.c.batt.copy(alpha = 0.22f) else T.c.card2)
-                .clickable { DashSystemController.setHomeLauncherEnabled(ctx, !homeEnabled) }
-                .padding(horizontal = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            GeelyIcon(R.drawable.ic_geely_home, if (homeEnabled) T.c.batt else T.c.ink, 14.dp)
-            Txt(if (homeEnabled) "Início ✓" else "Tela Inicial", 11.sp, FontWeight.Bold, if (homeEnabled) T.c.batt else T.c.ink, maxLines = 1)
-        }
         Box(
-            softTile(radius = 9.dp)
-                .size(32.dp)
+            softTile(radius = 10.dp)
+                .size(34.dp)
                 .clickable(onClick = onOpenSettings),
             contentAlignment = Alignment.Center,
         ) {
@@ -3923,6 +4125,13 @@ private fun LiveChargingContent(
 
     val elapsedMin = activeCharge?.let { ((System.currentTimeMillis() - it.startMs) / 60_000L).coerceAtLeast(0L) } ?: 0L
     val elapsedTxt = if (elapsedMin < 60) "$elapsedMin min" else "${elapsedMin / 60}h ${(elapsedMin % 60).toString().padStart(2, '0')}m"
+    val remNeedKwh = ((limitPct - socNow).coerceAtLeast(0f) / 100f * Energy.CAPACITY_KWH)
+    val remMin = car.chargeEtaMin?.toInt()?.takeIf { it > 0 }
+        ?: if (kwNow > 0.3f) (remNeedKwh / kwNow * 60f).toInt() else 0
+    val finishClockTxt = if (remMin > 0) {
+        val finishMs = System.currentTimeMillis() + remMin * 60_000L
+        "Termina às ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(finishMs))}"
+    } else null
 
     Column(
         Modifier
@@ -3940,7 +4149,13 @@ private fun LiveChargingContent(
         ) {
             Pill(if (isDc) "DC" else "AC", if (isDc) PillKind.DC else PillKind.BLUE)
             Num("${n1(kwNow)} kW", 16.sp, T.c.batt, FontWeight.Bold)
-            Txt("· $elapsedTxt", 11.5.sp, FontWeight.SemiBold, T.c.muted, maxLines = 1)
+            Txt(
+                if (finishClockTxt != null) "· $finishClockTxt" else "· $elapsedTxt",
+                11.5.sp,
+                FontWeight.SemiBold,
+                if (finishClockTxt != null) T.c.ink else T.c.muted,
+                maxLines = 1,
+            )
             Spacer(Modifier.weight(1f))
             Box(
                 softTile(radius = 8.dp)
@@ -5415,6 +5630,36 @@ private fun DashSettingsDialog(
                 Tog(on = homeEnabled, onChange = { DashSystemController.setHomeLauncherEnabled(ctx, it) })
             }
 
+            val smartStopTimer = remember(ver) { state.db.setting("dash_smart_stop_timer") != "0" }
+            val parkSummary = remember(ver) { state.db.setting("dash_park_summary") != "0" }
+            Row(
+                softTile(radius = 12.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Contador parado inteligente", 13.5.sp, FontWeight.Bold)
+                    Muted("Exibe no menor card o tempo parado no sinal/trânsito e volta sozinho.", 11.5.sp)
+                }
+                Tog(on = smartStopTimer, onChange = { state.db.setSetting("dash_smart_stop_timer", if (it) "1" else "0") })
+            }
+
+            Row(
+                softTile(radius = 12.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Resumo de viagem ao engatar P", 13.5.sp, FontWeight.Bold)
+                    Muted("Expande o card principal por alguns segundos com o resumo da corrida.", 11.5.sp)
+                }
+                Tog(on = parkSummary, onChange = { state.db.setSetting("dash_park_summary", if (it) "1" else "0") })
+            }
+
             Row(
                 softTile(radius = 12.dp)
                     .fillMaxWidth()
@@ -5427,6 +5672,21 @@ private fun DashSettingsDialog(
                     Muted("Reaplica condução, regeneração, Auto Hold, AEB e sem fio na ignição.", 11.5.sp)
                 }
                 Tog(on = autoRestore, onChange = { state.db.setSetting("dash_autorestore", if (it) "1" else "0") })
+            }
+
+            Row(
+                softTile(radius = 12.dp)
+                    .fillMaxWidth()
+                    .clickable {
+                        onDismiss()
+                        state.go(View.Settings)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Txt("Ajustes completos, Revisões (BR) & Logs", 13.sp, FontWeight.SemiBold, T.c.ink)
+                Txt("›", 18.sp, FontWeight.Bold, T.c.blue)
             }
 
             val upd by AppUpdater.state.collectAsState()

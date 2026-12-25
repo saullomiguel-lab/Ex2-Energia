@@ -44,6 +44,15 @@ data class ChargeControlState(
     val fullChargeThisSession: Boolean = false,
     /** true quando o app já enviou parada automática ao atingir o limite nesta recarga. */
     val stopSentThisSession: Boolean = false,
+    /**
+     * Quando não-nulo, o limite configurado (ex: 80%) foi atingido e aguarda o motorista
+     * escolher entre "Manter XX%" ou "Voltar para 100%". Persistido no banco para funcionar
+     * mesmo quando o carro estava desligado carregando.
+     */
+    val pendingLimitConfirmPct: Int? = null,
+    val pendingLimitHitMs: Long = 0L,
+    /** Aviso transitório exibido quando o limite voltou automaticamente para 100%. */
+    val autoResetNoticePct: Int? = null,
 ) {
     /** Limite efetivo para exibição e cálculos de projeção (carro ou configurado no app). */
     fun effectiveLimitPct(car: CarState): Int =
@@ -63,6 +72,8 @@ object CarRepository {
     private const val KEY_CHARGE_FULL = "charge_full_enabled"
     private const val KEY_CHARGE_FULL_DAYS = "charge_full_days"
     private const val KEY_CHARGE_LAST_FULL_MS = "charge_last_full_ms"
+    private const val KEY_CHARGE_PENDING_PCT = "charge_limit_pending_pct"
+    private const val KEY_CHARGE_PENDING_MS = "charge_limit_pending_ms"
     private const val KEY_DASH_AUTORESTORE = "dash_autorestore"
     private const val KEY_PREF_DRIVE = "dash_pref_drive"
     private const val KEY_PREF_REGEN = "dash_pref_regen"
@@ -164,7 +175,10 @@ object CarRepository {
 
     private fun publishSample(raw: CarState) {
         val s = applyOptimisticOverrides(raw)
-        _state.value = s
+        // Zera timeMs no StateFlow da UI para o StateFlow deduplicar por equals():
+        // se nenhum valor real do carro mudou, ZERO recomposições disparam na tela!
+        // Listeners internos (Recorder, FieldTracker) continuam recebendo o timeMs real.
+        _state.value = s.copy(timeMs = 0L)
         pushLive(s)
         evaluateChargeControl(s)
         evaluateAutoRestore(s)
@@ -233,17 +247,67 @@ object CarRepository {
     fun setChargeLimit(pct: Int) {
         val clean = if (pct in VALID_LIMITS) pct else 100
         val cur = _chargeControl.value
-        if (cur.limitPct == clean) return
+        if (cur.limitPct == clean && cur.pendingLimitConfirmPct == null) return
         val updated = cur.copy(
             limitPct = clean,
             fullChargeThisSession = if (clean >= 100) false else cur.fullChargeThisSession,
             stopSentThisSession = if (clean > (_state.value.soc?.toInt() ?: 0)) false else cur.stopSentThisSession,
+            pendingLimitConfirmPct = null,
+            pendingLimitHitMs = 0L,
+            autoResetNoticePct = null,
         )
         if (clean >= 100) sessionAllowFull = false
         if (clean > (_state.value.soc?.toInt() ?: 0)) sessionStopSent = false
         _chargeControl.value = updated
         persistSetting(KEY_CHARGE_LIMIT, clean.toString())
+        persistSetting(KEY_CHARGE_PENDING_PCT, "")
+        persistSetting(KEY_CHARGE_PENDING_MS, "0")
         DiagLogger.logEvent("CAR_CTRL", "charge_limit_set", JSONObject().put("limitPct", clean))
+    }
+
+    /** Motorista confirmou no popup que deseja MANTER o limite atual (ex: 80%) para as próximas recargas. */
+    fun confirmKeepChargeLimit() {
+        val cur = _chargeControl.value
+        val pct = cur.pendingLimitConfirmPct ?: cur.limitPct
+        _chargeControl.value = cur.copy(
+            pendingLimitConfirmPct = null,
+            pendingLimitHitMs = 0L,
+            autoResetNoticePct = null,
+        )
+        persistSetting(KEY_CHARGE_PENDING_PCT, "")
+        persistSetting(KEY_CHARGE_PENDING_MS, "0")
+        DiagLogger.logEvent("CAR_CTRL", "charge_limit_kept_confirmed", JSONObject().put("limitPct", pct))
+    }
+
+    /** Motorista escolheu voltar para 100% ou o popup expirou/nova carga iniciou sem resposta. */
+    fun resetChargeLimitTo100(auto: Boolean = false) {
+        val cur = _chargeControl.value
+        val oldPct = cur.pendingLimitConfirmPct ?: cur.limitPct
+        sessionAllowFull = false
+        sessionStopSent = false
+        _chargeControl.value = cur.copy(
+            limitPct = 100,
+            fullChargeThisSession = false,
+            stopSentThisSession = false,
+            pendingLimitConfirmPct = null,
+            pendingLimitHitMs = 0L,
+            autoResetNoticePct = if (auto && oldPct < 100) oldPct else null,
+        )
+        persistSetting(KEY_CHARGE_LIMIT, "100")
+        persistSetting(KEY_CHARGE_PENDING_PCT, "")
+        persistSetting(KEY_CHARGE_PENDING_MS, "0")
+        DiagLogger.logEvent(
+            "CAR_CTRL",
+            if (auto) "charge_limit_auto_reset_100" else "charge_limit_reset_100",
+            JSONObject().put("previousLimitPct", oldPct),
+        )
+    }
+
+    fun clearAutoResetNotice() {
+        val cur = _chargeControl.value
+        if (cur.autoResetNoticePct != null) {
+            _chargeControl.value = cur.copy(autoResetNoticePct = null)
+        }
     }
 
     fun setChargeFullPeriodic(enabled: Boolean) {
@@ -831,12 +895,16 @@ object CarRepository {
             val fullEn = d.setting(KEY_CHARGE_FULL) == "1"
             val fullDays = d.setting(KEY_CHARGE_FULL_DAYS)?.toIntOrNull()?.takeIf { it in VALID_FULL_DAYS } ?: 14
             val lastFull = d.setting(KEY_CHARGE_LAST_FULL_MS)?.toLongOrNull() ?: 0L
+            val pendPct = d.setting(KEY_CHARGE_PENDING_PCT)?.toIntOrNull()?.takeIf { it in VALID_LIMITS && it < 100 }
+            val pendMs = d.setting(KEY_CHARGE_PENDING_MS)?.toLongOrNull() ?: 0L
             lastFullSavedMs = lastFull
             _chargeControl.value = ChargeControlState(
                 limitPct = limit,
                 fullPeriodicEnabled = fullEn,
                 fullPeriodicDays = fullDays,
                 lastFullMs = lastFull,
+                pendingLimitConfirmPct = if (limit < 100) pendPct else null,
+                pendingLimitHitMs = if (limit < 100 && pendPct != null) pendMs else 0L,
             )
         }.onFailure { Log.w(TAG, "Falha ao carregar configurações de carga do banco", it) }
     }
@@ -863,6 +931,20 @@ object CarRepository {
         }
 
         if (s.isCharging) {
+            // Proteção para recarga com o carro desligado: se uma recarga anterior parou no limite
+            // e o motorista nunca confirmou "Manter", ao iniciar uma NOVA sessão de carga o limite
+            // volta automaticamente para 100% antes de interromper, evitando confusão.
+            val pend = ctrl.pendingLimitConfirmPct
+            if (sessionAllowFull == null && pend != null && ctrl.limitPct < 100) {
+                val elapsedSinceHit = now - ctrl.pendingLimitHitMs
+                val socDropped = soc != null && soc < (pend - 1f)
+                if (elapsedSinceHit >= 45_000L || socDropped) {
+                    Log.i(TAG, "Nova recarga iniciada sem confirmação do limite ${pend}% — restaurando padrão 100%")
+                    resetChargeLimitTo100(auto = true)
+                    ctrl = _chargeControl.value
+                }
+            }
+
             val allowFull = sessionAllowFull ?: run {
                 val due = ctrl.fullPeriodicEnabled &&
                     ctrl.limitPct < 100 &&
@@ -884,17 +966,25 @@ object CarRepository {
 
             if (!allowFull && ctrl.limitPct < 100 && !sessionStopSent && soc != null && soc.toInt() >= ctrl.limitPct) {
                 sessionStopSent = true
-                _chargeControl.value = ctrl.copy(stopSentThisSession = true)
-                Log.i(TAG, "Limite de carga ${ctrl.limitPct}% atingido em ${soc}% — enviando parada")
+                val hitLimit = ctrl.limitPct
+                _chargeControl.value = ctrl.copy(
+                    stopSentThisSession = true,
+                    pendingLimitConfirmPct = hitLimit,
+                    pendingLimitHitMs = now,
+                    autoResetNoticePct = null,
+                )
+                persistSetting(KEY_CHARGE_PENDING_PCT, hitLimit.toString())
+                persistSetting(KEY_CHARGE_PENDING_MS, now.toString())
+                Log.i(TAG, "Limite de carga ${hitLimit}% atingido em ${soc}% — enviando parada e agendando confirmação")
                 DiagLogger.logEvent(
                     "CAR_CTRL",
                     "charge_limit_reached",
-                    JSONObject().put("limitPct", ctrl.limitPct).put("soc", soc),
+                    JSONObject().put("limitPct", hitLimit).put("soc", soc),
                 )
                 if (BuildConfig.DEMO) {
                     dChargeStopped = true
                 } else {
-                    sendStopChargingVhal("limit_${ctrl.limitPct}")
+                    sendStopChargingVhal("limit_${hitLimit}")
                 }
             }
         } else {
@@ -1018,6 +1108,14 @@ object CarRepository {
         trunkOpen = dTrunkOpen,
         anyDoorOpen = dFrunkOpen || dTrunkOpen,
         anyWindowOpen = dWindowOpen,
+        doorFlOpen = false,
+        doorFrOpen = false,
+        doorRlOpen = false,
+        doorRrOpen = false,
+        winFlPct = if (dWindowOpen) 45 else 0,
+        winFrPct = if (dWindowOpen) 30 else 0,
+        winRlPct = 0,
+        winRrPct = 0,
         aebOn = dAeb,
         hdcOn = dHdc,
         escOn = dEsc,

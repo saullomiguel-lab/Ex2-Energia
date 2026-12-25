@@ -186,11 +186,17 @@ class CarReader(context: Context) {
 
         val frunkOpen = int(m, P.BCM_HOOD_STATUS)?.let { it == 1 }
         val trunkOpen = int(m, P.BODY_DOOR_TRUNK_DOOR_POS)?.let { it > 0 }
-        val doorAreas = listOf(1, 4, 16, 64)
-        val anyDoorOpen = doorAreas.mapNotNull { int(m, P.DOOR_POS_VENDOR, it) }
-            .takeIf { it.isNotEmpty() }?.any { it == 1 }
-        val winAreas = listOf(16, 64, 256, 1024)
-        val anyWindowOpen = winAreas.mapNotNull { int(m, P.WINDOW_POS_READ, it) }
+        val doorFlOpen = int(m, P.DOOR_POS_VENDOR, 1)?.let { it == 1 }
+        val doorFrOpen = int(m, P.DOOR_POS_VENDOR, 4)?.let { it == 1 }
+        val doorRlOpen = int(m, P.DOOR_POS_VENDOR, 16)?.let { it == 1 }
+        val doorRrOpen = int(m, P.DOOR_POS_VENDOR, 64)?.let { it == 1 }
+        val anyDoorOpen = listOfNotNull(doorFlOpen, doorFrOpen, doorRlOpen, doorRrOpen)
+            .takeIf { it.isNotEmpty() }?.any { it }
+        val winFlPct = int(m, P.WINDOW_POS_READ, 16)?.coerceIn(0, 100)
+        val winFrPct = int(m, P.WINDOW_POS_READ, 64)?.coerceIn(0, 100)
+        val winRlPct = int(m, P.WINDOW_POS_READ, 256)?.coerceIn(0, 100)
+        val winRrPct = int(m, P.WINDOW_POS_READ, 1024)?.coerceIn(0, 100)
+        val anyWindowOpen = listOfNotNull(winFlPct, winFrPct, winRlPct, winRrPct)
             .takeIf { it.isNotEmpty() }?.any { it > 3 }
 
         val aebOn = int(m, P.ADAS_ACC_AUTOBRAKE_ON)?.let { it == 1 }
@@ -269,6 +275,14 @@ class CarReader(context: Context) {
             trunkOpen = trunkOpen,
             anyDoorOpen = anyDoorOpen,
             anyWindowOpen = anyWindowOpen,
+            doorFlOpen = doorFlOpen,
+            doorFrOpen = doorFrOpen,
+            doorRlOpen = doorRlOpen,
+            doorRrOpen = doorRrOpen,
+            winFlPct = winFlPct,
+            winFrPct = winFrPct,
+            winRlPct = winRlPct,
+            winRrPct = winRrPct,
             aebOn = aebOn,
             hdcOn = hdcOn,
             escOn = escOn,

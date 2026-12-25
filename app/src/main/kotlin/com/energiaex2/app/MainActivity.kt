@@ -3,6 +3,7 @@ package com.energiaex2.app
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Process
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -105,21 +106,60 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Garante compilação nativa ARM64 (dex2oat -m speed) uma única vez após instalar ou atualizar
-     * o APK, para transições de cards a 60 FPS em qualquer EX2 sem precisar rodar comandos manuais.
+     * Frente 1 — Garante compilação nativa ARM64 (dex2oat -m speed) silenciosamente em qualquer EX2
+     * (mesmo instalado via APK/pendrive/Sapo sem PC). Sempre verifica o status real via dumpsys
+     * (não depende apenas de versionCode) e avisa a UI quando finalizar para ativar em 1 toque.
      */
     private fun ensureAotSpeedCompile(db: Db) {
         if (BuildConfig.DEMO) return
         val curVc = BuildConfig.VERSION_CODE.toString()
-        if (db.setting("aot_compiled_vc") == curVc) return
         Thread({
             runCatching {
-                Thread.sleep(6_000L)
+                Thread.sleep(7_000L)
+                val shell = com.energiaex2.app.car.LocalAdbShell()
+                val statusOut = runCatching {
+                    shell.execute("dumpsys package $packageName | grep -m1 'status='", ioTimeoutMs = 8_000)
+                }.getOrNull().orEmpty()
+                if (statusOut.contains("status=speed") && !statusOut.contains("speed-profile")) {
+                    db.setSetting("aot_compiled_vc", curVc)
+                    return@runCatching
+                }
+                val adbCompile = runCatching {
+                    shell.execute("cmd package compile -m speed $packageName", ioTimeoutMs = 60_000)
+                }
+                if (adbCompile.isSuccess) {
+                    val verify = runCatching {
+                        shell.execute("dumpsys package $packageName | grep -m1 'status='", ioTimeoutMs = 8_000)
+                    }.getOrNull().orEmpty()
+                    if (verify.contains("status=speed") || adbCompile.getOrNull().orEmpty().contains("Success", ignoreCase = true)) {
+                        db.setSetting("aot_compiled_vc", curVc)
+                        aotReadyToRestart.value = true
+                        return@runCatching
+                    }
+                }
+                // Fallback direto (caso o ambiente permita exec sem ADB)
                 val proc = Runtime.getRuntime().exec(arrayOf("cmd", "package", "compile", "-m", "speed", packageName))
-                val code = proc.waitFor()
-                if (code == 0) db.setSetting("aot_compiled_vc", curVc)
+                if (proc.waitFor() == 0) {
+                    db.setSetting("aot_compiled_vc", curVc)
+                    aotReadyToRestart.value = true
+                }
             }
         }, "aot-compile").apply { isDaemon = true; start() }
+    }
+
+    companion object {
+        private const val DESIGN_WIDTH = 1280f
+        val aotReadyToRestart = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        fun restartAppNow(context: android.content.Context) {
+            aotReadyToRestart.value = false
+            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                context.startActivity(intent)
+            }
+            Process.killProcess(Process.myPid())
+        }
     }
 
     override fun onResume() {
@@ -144,8 +184,6 @@ class MainActivity : ComponentActivity() {
             appState.go(View.Dash)
         }
     }
-
-    companion object { const val DESIGN_WIDTH = 1280f }
 }
 
 /**

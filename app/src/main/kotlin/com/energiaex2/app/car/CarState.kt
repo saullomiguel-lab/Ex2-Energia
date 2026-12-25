@@ -72,11 +72,19 @@ data class CarState(
     val hvacMaxCoolOn: Boolean? = null,
     /** Aquecimento Rápido ativo. */
     val hvacQuickHeatOn: Boolean? = null,
-    /** Portas, Frunk, Porta-malas e Vidros. */
+    /** Portas, Frunk, Porta-malas e Vidros (individuais e agregados). */
     val frunkOpen: Boolean? = null,
     val trunkOpen: Boolean? = null,
     val anyDoorOpen: Boolean? = null,
     val anyWindowOpen: Boolean? = null,
+    val doorFlOpen: Boolean? = null,
+    val doorFrOpen: Boolean? = null,
+    val doorRlOpen: Boolean? = null,
+    val doorRrOpen: Boolean? = null,
+    val winFlPct: Int? = null,
+    val winFrPct: Int? = null,
+    val winRlPct: Int? = null,
+    val winRrPct: Int? = null,
     /** Atalhos do veículo. */
     val aebOn: Boolean? = null,
     val hdcOn: Boolean? = null,

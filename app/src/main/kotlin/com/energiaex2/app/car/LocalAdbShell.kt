@@ -17,10 +17,10 @@ internal class LocalAdbShell(
     private val host: String = DEFAULT_HOST,
     private val port: Int = DEFAULT_PORT,
 ) {
-    fun execute(command: String): String {
+    fun execute(command: String, ioTimeoutMs: Int = IO_TIMEOUT_MS): String {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-            socket.soTimeout = IO_TIMEOUT_MS
+            socket.soTimeout = ioTimeoutMs
 
             val input = DataInputStream(socket.getInputStream())
             val output = DataOutputStream(socket.getOutputStream())

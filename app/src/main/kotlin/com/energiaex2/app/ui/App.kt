@@ -80,6 +80,7 @@ import com.energiaex2.app.model.Scenario
 import com.energiaex2.app.ui.screens.AboutScreen
 import com.energiaex2.app.ui.screens.CalcScreen
 import com.energiaex2.app.ui.screens.CalendarScreen
+import com.energiaex2.app.ui.screens.CanIReachScreen
 import com.energiaex2.app.ui.screens.ChargeDetailScreen
 import com.energiaex2.app.ui.screens.ChargeScreen
 import com.energiaex2.app.ui.screens.DashScreen
@@ -90,6 +91,8 @@ import com.energiaex2.app.ui.screens.HistoryScreen
 import com.energiaex2.app.ui.screens.LiveChargeScreen
 import com.energiaex2.app.ui.screens.LiveTripScreen
 import com.energiaex2.app.ui.screens.MaintenanceScreen
+import com.energiaex2.app.ui.screens.RevisionsScreen
+import com.energiaex2.app.ui.screens.SettingsScreen
 import com.energiaex2.app.ui.screens.StationFormScreen
 import com.energiaex2.app.ui.screens.BasePricePicker
 import com.energiaex2.app.ui.screens.StationPicker
@@ -100,6 +103,12 @@ import com.energiaex2.app.ui.screens.TripsScreen
 import com.energiaex2.app.ui.screens.UpdateNoticeDialog
 import com.energiaex2.app.ui.screens.UpdatesScreen
 import com.energiaex2.app.ui.screens.historyFactor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed class View(val nav: View? = null, val wide: Boolean = false) {
     data object Dash : View(wide = true)
@@ -107,19 +116,22 @@ sealed class View(val nav: View? = null, val wide: Boolean = false) {
     data object EnergyMon : View()
     data object Cal : View(wide = true)
     data object Calc : View(wide = true)
+    data object CanIReach : View(wide = true)
     data object ChargeV : View()
     data object History : View()
+    data object Revisions : View(wide = true)
+    data object Settings : View(wide = true)
     data object Supply : View(ChargeV)
     data object LiveTrip : View(Trips, wide = true)
     data object LiveCharge : View(ChargeV, wide = true)
     data class ChargeDetail(val id: Long) : View(History, wide = true)
     data object Stations : View(ChargeV)
     data class StationForm(val id: String?, val back: View, val assignTo: Long? = null) : View(ChargeV)
-    data object Maint : View(wide = true)
-    data object DiagLogs : View(wide = true)
-    data object FieldTrackerV : View(wide = true)
-    data object About : View()
-    data object Updates : View(About)
+    data object Maint : View(Settings, wide = true)
+    data object DiagLogs : View(Settings, wide = true)
+    data object FieldTrackerV : View(Settings, wide = true)
+    data object About : View(Settings)
+    data object Updates : View(Settings)
 }
 
 /** Estado da tela compartilhado entre as abas. */
@@ -144,18 +156,41 @@ private data class NavItem(val view: View, val label: String, val icon: Icon)
 @Immutable
 data class DashReals(val city: Float?, val road: Float?, val mix: Float?)
 
+@Immutable
+private data class AppRootCarSlice(
+    val socTenths: Int? = null,
+    val ambInt: Int? = null,
+    val driveModeDynamic: Boolean? = null,
+    val isCharging: Boolean = false,
+) {
+    val soc: Float? get() = socTenths?.let { it / 10f }
+}
+
 /** Layout principal em 3 colunas: 262dp | 536dp | resto. */
 @Composable
 fun App(state: AppState) {
-    val car by CarRepository.state.collectAsState()
-    val live by Recorder.liveConsumption.collectAsState()
+    // Frente 2: coleta apenas os campos que realmente afetam autonomia/popup na raiz,
+    // evitando recompor DashScreen/LeftColumn/Center/RightColumn a cada amostra do VHAL!
+    val rootCar by remember {
+        CarRepository.state.map {
+            AppRootCarSlice(
+                socTenths = it.soc?.let { s -> kotlin.math.round(s * 10f).toInt() },
+                ambInt = it.ambientC?.toInt()?.coerceIn(5, 42),
+                driveModeDynamic = it.driveModeDynamic,
+                isCharging = it.isCharging,
+            )
+        }.distinctUntilChanged()
+    }.collectAsState(initial = AppRootCarSlice())
+    val liveKwh100 by remember {
+        Recorder.liveConsumption.map { it.kwhPer100?.let { v -> kotlin.math.round(v * 10f) / 10f } }.distinctUntilChanged()
+    }.collectAsState(initial = null)
     val ver by state.db.version.collectAsState()
     val histF = remember(ver) { historyFactor(state.db) }
 
-    LaunchedEffect(car.soc, car.ambientC, car.driveModeDynamic) {
-        val soc = car.soc
-        val amb = car.ambientC?.toInt()?.coerceIn(5, 42)
-        car.driveModeDynamic?.let { dyn ->
+    LaunchedEffect(rootCar.socTenths, rootCar.ambInt, rootCar.driveModeDynamic) {
+        val soc = rootCar.soc
+        val amb = rootCar.ambInt
+        rootCar.driveModeDynamic?.let { dyn ->
             if (state.dynamicMode != dyn) state.dynamicMode = dyn
         }
         if (!state.seeded && soc != null) {
@@ -169,13 +204,13 @@ fun App(state: AppState) {
             state.scenario = sc
         }
     }
-    val calc = RangeModel.Calc(state.scenario.copy(src = ConsSource.MODEL, mode = Mode.ROAD, v = 110), histF, live.kwhPer100)
-    // Autonomia real em cada cenário, lado a lado embaixo do km.
-    fun realFor(m: Mode): Float? = car.soc?.let { s ->
-        val k = RangeModel.Calc(state.scenario.copy(src = ConsSource.MODEL, mode = m, v = 110), histF, live.kwhPer100)
-        k.rng(s, 0f, k.consAt())
-    }
-    val reals = remember(car.soc, state.scenario, histF, live.kwhPer100) {
+    // Autonomia real em cada cenário, lado a lado embaixo do km (só recalcula quando SOC/cenário mudam!).
+    val reals = remember(rootCar.socTenths, state.scenario, histF, liveKwh100) {
+        val soc = rootCar.soc
+        fun realFor(m: Mode): Float? = soc?.let { s ->
+            val k = RangeModel.Calc(state.scenario.copy(src = ConsSource.MODEL, mode = m, v = 110), histF, liveKwh100)
+            k.rng(s, 0f, k.consAt())
+        }
         listOf("Real cidade" to realFor(Mode.CITY), "Real estrada" to realFor(Mode.ROAD), "Real misto" to realFor(Mode.MIX))
     }
     val dashReals = remember(reals) {
@@ -187,16 +222,16 @@ fun App(state: AppState) {
             DashScreen(state, dashReals)
         } else {
             Row(Modifier.fillMaxSize()) {
-                LeftColumn(state, car, reals)
+                LeftColumn(state, reals)
                 val v = state.view
                 Box((if (v.wide) Modifier.weight(1f) else Modifier.width(536.dp)).fillMaxHeight()) { Center(state) }
-                if (!v.wide) RightColumn(state, car, Modifier.weight(1f))
+                if (!v.wide) RightColumn(state, Modifier.weight(1f))
             }
         }
         // Carregando e sem eletroposto escolhido: pergunta uma vez por recarga.
         val active = remember(ver) { state.db.activeCharge() }
         var tripOpen by remember { mutableStateOf(false) }
-        if (car.isCharging && active != null && active.stationId == null && active.tripPrice == null && state.pickDismissedFor != active.id) {
+        if (rootCar.isCharging && active != null && active.stationId == null && active.tripPrice == null && state.pickDismissedFor != active.id) {
             StationPicker(
                 state, "Carregamento detectado", "Qual o posto de recarga está usando?", current = null,
                 onPick = { state.db.chooseChargeStation(active.id, it) },
@@ -215,6 +250,153 @@ fun App(state: AppState) {
                 upd = upd,
                 release = rel,
             )
+        }
+
+        // Popup inteligente de Limite de Carga atingido: pergunta se deseja manter o limite ou voltar para 100%.
+        // Se não houver resposta em 30s (ou se nova recarga começar sem resposta), volta automaticamente para 100%.
+        val ctrl by CarRepository.chargeControl.collectAsState()
+        val pendingLimit = ctrl.pendingLimitConfirmPct
+        if (pendingLimit != null) {
+            ChargeLimitConfirmDialog(limitPct = pendingLimit)
+        }
+
+        // Aviso discreto quando o limite voltou para 100% automaticamente.
+        val resetNotice = ctrl.autoResetNoticePct
+        if (resetNotice != null) {
+            LaunchedEffect(resetNotice) {
+                delay(6_000L)
+                CarRepository.clearAutoResetNotice()
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(T.c.card.copy(alpha = 0.96f))
+                    .border(1.2.dp, T.c.batt.copy(alpha = 0.6f), RoundedCornerShape(99.dp))
+                    .clickable { CarRepository.clearAutoResetNotice() }
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+            ) {
+                Txt("⚡ Limite de ${resetNotice}% voltou para o padrão 100% automaticamente", 13.sp, FontWeight.SemiBold, T.c.batt)
+            }
+        }
+
+        // Aviso discreto quando a auto-otimização AOT (speed) conclui na 1ª abertura após instalar/atualizar.
+        val aotReady by com.energiaex2.app.MainActivity.aotReadyToRestart.collectAsState()
+        if (aotReady) {
+            val ctx = LocalContext.current
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(T.c.card.copy(alpha = 0.96f))
+                    .border(1.2.dp, T.c.blue.copy(alpha = 0.65f), RoundedCornerShape(99.dp))
+                    .clickable { com.energiaex2.app.MainActivity.restartAppNow(ctx) }
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Txt("⚡ Otimização 60 FPS concluída · Toque para aplicar agora", 13.sp, FontWeight.SemiBold, T.c.blue)
+                Txt(
+                    "×",
+                    15.sp,
+                    FontWeight.Bold,
+                    T.c.muted,
+                    modifier = Modifier.clickable { com.energiaex2.app.MainActivity.aotReadyToRestart.value = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChargeLimitConfirmDialog(limitPct: Int) {
+    var secLeft by remember(limitPct) { mutableStateOf(30) }
+    LaunchedEffect(limitPct) {
+        while (secLeft > 0) {
+            delay(1_000L)
+            secLeft -= 1
+        }
+        CarRepository.resetChargeLimitTo100(auto = true)
+    }
+    AppDialog(onDismissRequest = { CarRepository.resetChargeLimitTo100(auto = true) }) {
+        Column(
+            Modifier
+                .width(460.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(T.c.card)
+                .border(1.2.dp, T.c.batt.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(T.c.batt.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconView(Icon.BoltFill, T.c.batt, 20.dp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Txt("Limite de carga de ${limitPct}% atingido", 17.sp, FontWeight.Bold, family = GeelyFont)
+                    Txt("A recarga foi encerrada conforme configurado.", 12.5.sp, color = T.c.muted)
+                }
+            }
+
+            Txt(
+                "Deseja manter o limite de ${limitPct}% para a próxima recarga ou voltar para o padrão 100%?",
+                14.sp,
+                color = T.c.ink,
+                lineHeight = 19.sp,
+            )
+
+            // Barra regressiva visual de 30s
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(T.c.track)) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((secLeft / 30f).coerceIn(0f, 1f))
+                            .clip(CircleShape)
+                            .background(T.c.blue)
+                    )
+                }
+                Txt(
+                    "Sem resposta, voltará para 100% automaticamente em ${secLeft}s",
+                    11.5.sp,
+                    FontWeight.Medium,
+                    T.c.muted,
+                )
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(T.c.card2)
+                        .border(1.dp, T.c.line, RoundedCornerShape(12.dp))
+                        .clickable { CarRepository.confirmKeepChargeLimit() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Txt("Manter ${limitPct}%", 14.sp, FontWeight.Bold, T.c.ink)
+                }
+                Box(
+                    Modifier
+                        .weight(1.2f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(T.c.batt)
+                        .clickable { CarRepository.resetChargeLimitTo100(auto = false) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Txt("Voltar para 100%", 14.sp, FontWeight.Bold, Color.White)
+                }
+            }
         }
     }
 }
@@ -239,8 +421,11 @@ private fun Center(state: AppState) {
             View.EnergyMon -> EnergyScreen(state)
             View.Cal -> {}
             View.Calc -> CalcScreen(state)
+            View.CanIReach -> CanIReachScreen(state)
             View.ChargeV -> ChargeScreen(state)
             View.History -> HistoryScreen(state)
+            View.Revisions -> RevisionsScreen(state)
+            View.Settings -> SettingsScreen(state)
             View.Supply -> SupplyScreen(state)
             View.LiveTrip -> LiveTripScreen(state)
             View.LiveCharge -> LiveChargeScreen(state)
@@ -259,43 +444,56 @@ private fun Center(state: AppState) {
 // ---------------- .left ----------------
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LeftColumn(state: AppState, car: CarState, reals: List<Pair<String, Float?>>) {
-    val items = listOf(
-        NavItem(View.Trips, "Estatísticas de percurso", Icon.Trips),
-        NavItem(View.EnergyMon, "Monitor de energia", Icon.Energy),
-        NavItem(View.Cal, "Calendário de uso", Icon.Cal),
-        NavItem(View.Calc, "Autonomia real", Icon.Gauge),
-        NavItem(View.ChargeV, "Carregamento", Icon.Bolt),
-        NavItem(View.History, "Histórico de recarga", Icon.History),
-        NavItem(View.About, "Sobre", Icon.Info),
-    )
+private fun LeftColumn(state: AppState, reals: List<Pair<String, Float?>>) {
+    val panelRangeKm by remember {
+        CarRepository.state.map { it.panelRangeKm }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val sections = remember {
+        listOf(
+            "CONDUÇÃO" to listOf(
+                NavItem(View.Trips, "Percursos e consumo", Icon.Trips),
+                NavItem(View.EnergyMon, "Monitor de energia", Icon.Energy),
+                NavItem(View.Cal, "Calendário de uso", Icon.Cal),
+            ),
+            "AUTONOMIA & RECARGA" to listOf(
+                NavItem(View.Calc, "Autonomia real", Icon.Gauge),
+                NavItem(View.CanIReach, "Chego lá?", Icon.Route),
+                NavItem(View.ChargeV, "Carregamento", Icon.Bolt),
+                NavItem(View.History, "Histórico de recarga", Icon.History),
+            ),
+            "VEÍCULO & APP" to listOf(
+                NavItem(View.Revisions, "Revisões (BR)", Icon.Wrench),
+                NavItem(View.Settings, "Ajustes & Sobre", Icon.Settings),
+            ),
+        )
+    }
     val cur = state.view.nav ?: state.view
     // Cabeçalho (km, chip, real) fica fixo; só o menu rola abaixo dele.
-    Column(Modifier.width(262.dp).fillMaxHeight().padding(start = 26.dp, top = 6.dp)) {
-        // Botão rápido para abrir o Dash
+    Column(Modifier.width(262.dp).fillMaxHeight().padding(start = 24.dp, top = 6.dp)) {
+        // Botão em destaque para voltar/abrir o Dash (mesma linguagem visual do botão de volta do Dash)
         Row(
             Modifier
-                .padding(end = 30.dp, bottom = 6.dp)
+                .padding(end = 24.dp, bottom = 6.dp)
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(T.c.blue.copy(alpha = 0.14f))
-                .border(1.dp, T.c.blue.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                .height(40.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(T.c.blue)
                 .clickable { state.go(View.Dash) }
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Txt("Ir para o Dash", 13.5.sp, FontWeight.SemiBold, T.c.blue, modifier = Modifier.weight(1f))
-            Txt("›", 18.sp, FontWeight.Bold, T.c.blue)
+            IconView(Icon.Dash, Color.White, 17.dp)
+            Txt("Abrir Dash", 14.5.sp, FontWeight.Bold, Color.White, modifier = Modifier.weight(1f))
+            Txt("›", 20.sp, FontWeight.Bold, Color.White)
         }
-        // .range: 68px Barlow + "km" 22px. 5 toques seguidos abre Logs/Backup; toque longo abre Manutenção.
+        // .range: 64px Barlow + "km" 20px. 5 toques seguidos abre Logs/Backup; toque longo abre Manutenção.
         var kmTaps by remember { mutableStateOf(0) }
         var kmLastTapMs by remember { mutableStateOf(0L) }
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(fontFamily = Barlow, fontSize = 68.sp, letterSpacing = (-1).sp, color = T.c.ink)) { append(car.panelRangeKm?.toString() ?: "--") }
-                withStyle(SpanStyle(fontFamily = Inter, fontSize = 22.sp, color = T.c.ink)) { append(" km") }
+                withStyle(SpanStyle(fontFamily = Barlow, fontSize = 62.sp, letterSpacing = (-1).sp, color = T.c.ink)) { append(panelRangeKm?.toString() ?: "--") }
+                withStyle(SpanStyle(fontFamily = Inter, fontSize = 20.sp, color = T.c.ink)) { append(" km") }
             },
             Modifier.combinedClickable(
                 onClick = {
@@ -309,49 +507,62 @@ private fun LeftColumn(state: AppState, car: CarState, reals: List<Pair<String, 
                 },
                 onLongClick = { kmTaps = 0; state.go(View.Maint) }
             ),
-            style = BaseText.copy(lineHeight = 68.sp), maxLines = 1
+            style = BaseText.copy(lineHeight = 62.sp), maxLines = 1
         )
-        // .chip
         // .chip: toque alterna entre Padrão e Dinâmico
-        Box(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(6.dp)).background(T.c.batt.copy(alpha = .16f))
+        Box(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).background(T.c.batt.copy(alpha = .16f))
             .clickable {
                 val nextDyn = !state.dynamicMode
                 state.toggleMode()
                 CarRepository.setRangeModeDynamic(nextDyn)
-            }.padding(horizontal = 10.dp, vertical = 3.dp)) {
-            Txt(if (state.dynamicMode) "⇄ Dinâmico" else "⇄ Padrão", 12.5.sp, color = T.c.batt)
+            }.padding(horizontal = 10.dp, vertical = 2.dp)) {
+            Txt(if (state.dynamicMode) "⇄ Dinâmico" else "⇄ Padrão", 12.sp, color = T.c.batt)
         }
         // .realr: as três autonomias reais lado a lado; toque abre a calculadora
-        Row(Modifier.padding(top = 10.dp).fillMaxWidth().clickable { state.go(View.Calc) }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(top = 7.dp).fillMaxWidth().clickable { state.go(View.Calc) }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             reals.forEach { (label, km) ->
                 Column(Modifier.weight(1f)) {
                     val trLabel = I18n.t(label)
-                    Txt(trLabel.replace(" ", "\n"), 12.sp, FontWeight.Medium, T.c.muted, lineHeight = 14.sp, maxLines = 2)
+                    Txt(trLabel.replace(" ", "\n"), 11.5.sp, FontWeight.Medium, T.c.muted, lineHeight = 13.sp, maxLines = 2)
                     Text(
                         buildAnnotatedString {
-                            withStyle(SpanStyle(fontFamily = Barlow, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = T.c.ink)) { append(km?.let { n0(it) } ?: "—") }
-                            withStyle(SpanStyle(fontFamily = Inter, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = T.c.muted)) { append(" km") }
-                        }, style = BaseText.copy(lineHeight = 20.sp), maxLines = 1
+                            withStyle(SpanStyle(fontFamily = Barlow, fontSize = 17.5.sp, fontWeight = FontWeight.Medium, color = T.c.ink)) { append(km?.let { n0(it) } ?: "—") }
+                            withStyle(SpanStyle(fontFamily = Inter, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = T.c.muted)) { append(" km") }
+                        }, style = BaseText.copy(lineHeight = 19.sp), maxLines = 1
                     )
                 }
             }
         }
-        Txt("ver cálculo ›", 13.sp, FontWeight.Medium, T.c.blue, Modifier.padding(top = 4.dp).clickable { state.go(View.Calc) }, lineHeight = 17.5.sp)
-        // .nav
+        Txt("ver cálculo ›", 12.5.sp, FontWeight.Medium, T.c.blue, Modifier.padding(top = 2.dp).clickable { state.go(View.Calc) }, lineHeight = 16.sp)
+        // .nav organizado em seções sutis aproveitando toda a altura com botões confortáveis ao toque
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, end = 30.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 3.dp, end = 22.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.5.dp)
         ) {
-            items.forEach { it ->
-                val on = it.view == cur
-                Row(
-                    Modifier.fillMaxWidth().then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(12.dp)) else Modifier)
-                        .clip(RoundedCornerShape(12.dp)).background(if (on) T.c.card2 else Color.Transparent)
-                        .clickable { state.go(it.view) }.padding(horizontal = 16.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    IconView(it.icon, T.c.ink, 19.dp)
-                    Txt(it.label, 15.5.sp, FontWeight.Medium, lineHeight = 19.sp)
+            sections.forEachIndexed { sIdx, (secTitle, secItems) ->
+                if (sIdx > 0) Spacer(Modifier.height(4.dp))
+                Txt(
+                    secTitle,
+                    9.5.sp,
+                    FontWeight.Bold,
+                    T.c.muted.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(start = 13.dp, top = 1.dp, bottom = 1.dp),
+                )
+                secItems.forEach { it ->
+                    val on = it.view == cur
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (on) T.c.card2 else Color.Transparent)
+                            .then(if (on) Modifier.border(1.dp, T.c.line.copy(alpha = 0.45f), RoundedCornerShape(11.dp)) else Modifier)
+                            .clickable { state.go(it.view) }
+                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        IconView(it.icon, if (on) T.c.blue else T.c.ink, 18.dp)
+                        Txt(it.label, 14.5.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) T.c.blue else T.c.ink, lineHeight = 18.sp, maxLines = 1)
+                    }
                 }
             }
         }
@@ -360,7 +571,8 @@ private fun LeftColumn(state: AppState, car: CarState, reals: List<Pair<String, 
 
 // ---------------- .right (cartão de carga do app Geely) ----------------
 @Composable
-private fun RightColumn(state: AppState, car: CarState, modifier: Modifier) {
+private fun RightColumn(state: AppState, modifier: Modifier) {
+    val car by CarRepository.state.collectAsState()
     Box(modifier.fillMaxHeight()) {
         when (car.source) {
             Source.DEMO -> Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 24.dp)) { Pill("Demonstração · sem carro", PillKind.TESTING) }
@@ -439,7 +651,6 @@ fun NeonCell(car: CarState) {
     val low = s < 20f
     val charging = car.isCharging
     val target = ctrl.effectiveLimitPct(car).toFloat()
-    val sweep by rememberInfiniteTransition(label = "nsw").animateFloat(-58f, 224f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "x")
     Row(Modifier.padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Txt(soc?.let { n1(it / 100f * Energy.CAPACITY_KWH) + " kWh" } ?: "-- kWh", 14.sp, FontWeight.SemiBold, T.c.batt, Modifier.widthIn(min = 66.dp), align = TextAlign.End, maxLines = 1)
         Box(
@@ -459,19 +670,27 @@ fun NeonCell(car: CarState) {
                         Brush.verticalGradient(listOf(Color(0x447BFF9F), Color.Transparent, Color(0x337BFF9F))),
                         size = Size(w, size.height), cornerRadius = CornerRadius(15f * k)
                     )
-                    if (charging) {
-                        val x = sweep * k
-                        val sw = 52f * k
-                        val l = x.coerceAtLeast(0f); val r = (x + sw).coerceAtMost(w)
-                        if (r > l) drawRect(
-                            Brush.horizontalGradient(listOf(Color.Transparent, Color(0x8CFFFFFF), Color.Transparent), x, x + sw),
-                            topLeft = Offset(l, 0f), size = Size(r - l, size.height)
-                        )
-                    }
                 }
                 if (charging && target < 100f) {
                     val lx = size.width * target / 100f - 1f * k
                     drawRoundRect(Color(0xCCFFFFFF), Offset(lx, 4f * k), Size(2f * k, size.height - 8f * k), CornerRadius(2f * k))
+                }
+            }
+            // Só roda animação de brilho quando REALMENTE carregando (0% CPU parado!)
+            if (charging && s > 0f) {
+                val sweepState = rememberInfiniteTransition(label = "nsw").animateFloat(
+                    -58f, 224f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "x"
+                )
+                Canvas(Modifier.fillMaxSize()) {
+                    val k = size.width / 196f
+                    val w = size.width * s / 100f
+                    val x = sweepState.value * k
+                    val sw = 52f * k
+                    val l = x.coerceAtLeast(0f); val r = (x + sw).coerceAtMost(w)
+                    if (r > l) drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, Color(0x8CFFFFFF), Color.Transparent), x, x + sw),
+                        topLeft = Offset(l, 0f), size = Size(r - l, size.height)
+                    )
                 }
             }
             Text(
@@ -544,11 +763,15 @@ fun CcInfo(car: CarState, modifier: Modifier = Modifier) {
     val need = (ctrl.effectiveLimitPct(car) - soc).coerceAtLeast(0f) / 100f * Energy.CAPACITY_KWH
     val mins = car.chargeEtaMin?.toInt() ?: if (p > 0) (need / p * 60).toInt() else 0
     val cur = kotlin.math.abs(car.chargeCurrentA ?: car.packCurrentA ?: 0f)
+    val etaFinishTxt = if (mins > 0) {
+        val finishMs = System.currentTimeMillis() + mins * 60_000L
+        "Termina às ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(finishMs))}"
+    } else "Tempo restante"
     Row(modifier.alpha(if (show) 1f else 0f).height(IntrinsicSize.Min)) {
         listOf(
             Triple(n1(p) + " kW", "Potência", Icon.Power),
             Triple(n1(cur) + " A", "Corrente", Icon.Wave),
-            Triple(if (mins <= 0) "Quase lá" else if (mins < 60) "$mins min" else "${mins / 60} h ${(mins % 60).toString().padStart(2, '0')} min", "Tempo restante", Icon.Clock),
+            Triple(if (mins <= 0) "Quase lá" else if (mins < 60) "$mins min" else "${mins / 60} h ${(mins % 60).toString().padStart(2, '0')} min", etaFinishTxt, Icon.Clock),
         ).forEachIndexed { i, (v, l, ic) ->
             if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(T.c.line))
             Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {

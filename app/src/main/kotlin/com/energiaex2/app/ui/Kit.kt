@@ -254,8 +254,7 @@ fun Pill(text: String, kind: PillKind = PillKind.BLUE, modifier: Modifier = Modi
     }
     Row(modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (kind == PillKind.LIVE) {
-            val a by rememberInfiniteTransition(label = "blink").animateFloat(1f, .25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "b")
-            Box(Modifier.size(7.dp).alpha(a).clip(CircleShape).background(T.c.batt)); Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(T.c.batt)); Spacer(Modifier.width(6.dp))
         }
         Txt(text, 12.sp, FontWeight.Medium, fg, maxLines = 1)
     }

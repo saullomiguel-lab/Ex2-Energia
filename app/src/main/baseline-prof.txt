@@ -1,0 +1,26 @@
+# Baseline Profile — Energia EX2 (Frente 2)
+# Pré-aquece as classes quentes de inicialização, Dash, Pager e Compose no ART.
+HSPLcom/energiaex2/app/MainActivity;->**(**)**
+HSPLcom/energiaex2/app/ui/AppKt;->**(**)**
+HSPLcom/energiaex2/app/ui/ThemeKt;->**(**)**
+HSPLcom/energiaex2/app/ui/I18n;->**(**)**
+HSPLcom/energiaex2/app/ui/screens/DashScreenKt;->**(**)**
+HSPLcom/energiaex2/app/ui/screens/DashExtendedComponentsKt;->**(**)**
+HSPLcom/energiaex2/app/ui/screens/DashNewModulesKt;->**(**)**
+HSPLcom/energiaex2/app/ui/screens/DashLayoutConfig;->**(**)**
+HSPLcom/energiaex2/app/ui/screens/DashLayoutEditorKt;->**(**)**
+HSPLcom/energiaex2/app/car/CarRepository;->**(**)**
+HSPLcom/energiaex2/app/car/CarReader;->**(**)**
+HSPLcom/energiaex2/app/car/DashSystemController;->**(**)**
+HSPLcom/energiaex2/app/data/Db;->**(**)**
+HSPLcom/energiaex2/app/data/Recorder;->**(**)**
+Lcom/energiaex2/app/car/CarState;
+Lcom/energiaex2/app/ui/screens/DashModuleId;
+Lcom/energiaex2/app/ui/screens/DashSkeleton;
+Lcom/energiaex2/app/ui/screens/DashLayoutConfig;
+HSPLandroidx/compose/foundation/pager/PagerState;->**(**)**
+HSPLandroidx/compose/foundation/pager/PagerKt;->**(**)**
+HSPLandroidx/compose/foundation/gestures/DraggableKt;->**(**)**
+HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
+HSPLandroidx/compose/ui/node/LayoutNode;->**(**)**
+HSPLandroidx/compose/ui/platform/AndroidComposeView;->**(**)**

@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -502,10 +505,15 @@ internal fun DashLayoutEditorScreen(
                 Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                // Bandeja de Módulos (10 módulos em grade 2×5 — todos visíveis sem rolagem!)
+                // Bandeja de Módulos (20 módulos opcionais com filtro por categoria e rolagem fluida)
+                var selectedCategory by remember { mutableStateOf(DashModuleCategory.ALL) }
+                val filteredModules = remember(selectedCategory) {
+                    if (selectedCategory == DashModuleCategory.ALL) DashModuleId.entries
+                    else DashModuleId.entries.filter { it.category == selectedCategory }
+                }
                 Column(
                     Modifier
-                        .width(312.dp)
+                        .width(326.dp)
                         .fillMaxHeight()
                         .onGloballyPositioned { paletteBounds = it.boundsInRoot() }
                         .clip(RoundedCornerShape(18.dp))
@@ -516,41 +524,78 @@ internal fun DashLayoutEditorScreen(
                             shape = RoundedCornerShape(18.dp),
                         )
                         .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Txt(
-                            if (hoveredPalette) {
-                                if (activeDrag?.payload is DragPayload.WholeSlot) "Solte para limpar" else "Solte para remover"
-                            } else {
-                                "Módulos do Dash"
-                            },
-                            13.sp,
-                            FontWeight.Bold,
-                            if (hoveredPalette) T.c.miss else T.c.ink,
-                            family = GeelyFont,
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Txt(
+                                if (hoveredPalette) {
+                                    if (activeDrag?.payload is DragPayload.WholeSlot) "Solte para limpar" else "Solte para remover"
+                                } else {
+                                    "Módulos do Dash"
+                                },
+                                13.sp,
+                                FontWeight.Bold,
+                                if (hoveredPalette) T.c.miss else T.c.ink,
+                                family = GeelyFont,
+                            )
+                            Txt(
+                                "Escolha os que quiser · 1+ por espaço",
+                                9.5.sp,
+                                FontWeight.Medium,
+                                T.c.muted,
+                                maxLines = 1,
+                            )
+                        }
                         Txt(
                             "${placedSet.size}/${DashModuleId.entries.size}",
                             11.sp,
                             FontWeight.Bold,
-                            T.c.muted,
+                            T.c.blue,
                             family = Barlow,
                         )
                     }
 
-                    val rows = remember { DashModuleId.entries.chunked(2) }
+                    // Filtros rápidos de categoria
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        DashModuleCategory.entries.forEach { cat ->
+                            val sel = selectedCategory == cat
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) T.c.blue else T.c.card2)
+                                    .clickable { selectedCategory = cat }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Txt(
+                                    cat.label,
+                                    10.sp,
+                                    FontWeight.Bold,
+                                    if (sel) Color.White else T.c.muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    val rows = remember(filteredModules) { filteredModules.chunked(2) }
                     Column(
-                        Modifier.fillMaxWidth().weight(1f),
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         rows.forEach { pair ->
                             Row(
-                                Modifier.fillMaxWidth().weight(1f),
+                                Modifier.fillMaxWidth().height(76.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 pair.forEach { mod ->
@@ -579,6 +624,7 @@ internal fun DashLayoutEditorScreen(
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
                                 }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }

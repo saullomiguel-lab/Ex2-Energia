@@ -361,7 +361,18 @@ fun LiveChargeScreen(state: AppState) {
                 Sig("Corrente da tomada", car.chargeCurrentA?.let { n1(abs(it)) + " A" } ?: "—")
                 Sig("Velocidade da carga", s?.let { "${n0(((soc ?: it.soc0) - it.soc0) / it.hours().coerceAtLeast(.05))} %/h" } ?: "—", tip = "socRate")
                 Sig("Potência de pico", s?.let { "${n1(it.peakKw)} kW" } ?: "—")
+                val etaMin = car.chargeEtaMin?.toInt()?.takeIf { it > 0 }
+                    ?: run {
+                        val p = car.chargePowerKw ?: 0f
+                        val remKwh = ((effLimit - (soc ?: 0f)).coerceAtLeast(0f) / 100f * Energy.CAPACITY_KWH)
+                        if (p > 0.3f) (remKwh / p * 60f).toInt() else 0
+                    }
+                val finishTxt = if (etaMin > 0) {
+                    val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    fmt.format(java.util.Date(System.currentTimeMillis() + etaMin * 60_000L))
+                } else "—"
                 Sig("Tempo restante (carro)", car.chargeEtaMin?.let { dur(it / 60.0) } ?: "—")
+                Sig("Termina às", finishTxt)
                 Sig(
                     "Limite de carga",
                     if (ctrl.fullChargeThisSession) "100% (calibração)" else "$effLimit%",
